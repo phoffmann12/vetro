@@ -9,7 +9,7 @@ function nativeResources(part) {
     (function walk(dir, rel) {
         fs.readdirSync(dir).sort().forEach(name => {
             const full = path.join(dir, name), next = rel ? rel + '/' + name : name;
-            if (fs.statSync(full).isDirectory()) walk(full, next); else if (/\.(png|tsv)$/.test(name)) found.push(next);
+            if (fs.statSync(full).isDirectory()) walk(full, next); else if (/\.(png|tsv|jpe?g)$/.test(name)) found.push(next);
         });
     })(root, '');
     // A tuner picture that is byte for byte the launcher's (the osd 123's pill_bg, pill_rim, pill_cap) is shipped once, in native/dock/res,

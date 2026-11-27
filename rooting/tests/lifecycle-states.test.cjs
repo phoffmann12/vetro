@@ -99,7 +99,9 @@ function settle() { return new Promise(r => setImmediate(r)); }
         console.log('PASS a connected agent ends the launch in progress');
     }
 
-    // --- backoff ---------------------------------------------------------------------------------------------
+    // --- cold-boot fast retry --------------------------------------------------------------------------------
+    // A refused SDB handshake before the first connect (sdbd not up yet at a cold boot) is retried every FAST_RETRY_MS,
+    // like the recovery after a wake, so the agent launches the moment sdbd answers instead of waiting out a back-off.
     {
         const t = load();
         Object.assign(t.sdb, {connect: () => { const e = new Error('refused'); e.code = 'sdbRefused'; return Promise.reject(e); }, close: () => {}, exec: () => new Promise(() => {})});
@@ -107,6 +109,30 @@ function settle() { return new Promise(r => setImmediate(r)); }
         const delays = [];
         for (let i = 0; i < 6; i++) {
             await settle(); await settle();
+            const pending = t.timers.filter(x => !x.cleared && !x.fired && x.ms > 0);
+            const timer = pending[pending.length - 1];
+            delays.push(timer.ms);
+            timer.fired = true; timer.cleared = true;
+            timer.fn();
+        }
+        delays.forEach(d => assert.equal(d, 2000, 'a cold-boot refused handshake retries fast, not the back-off: ' + delays.join(',')));
+        // The same refusal is de-duplicated, and the diagnostic log stays bounded.
+        const logged = Object.keys(t.files).filter(f => /vetro\.jsonl$/.test(f));
+        assert(logged.length > 0);
+        logged.forEach(f => assert(Buffer.byteLength(t.files[f]) <= policy.LOG_MAX_BYTES));
+        console.log('PASS cold-boot refused handshakes retry fast (' + delays.join(' ms, ') + ' ms)');
+    }
+
+    // --- backoff (B1) ----------------------------------------------------------------------------------------
+    // A failure that is not a bare handshake refusal (here the preflight after a successful handshake) is not fast-retried:
+    // it backs off up to the ceiling, and the log stays bounded.
+    {
+        const t = load({'./root-preflight.js': {checkTarget: () => { const e = new Error('nope'); e.code = 'preflight-bad'; return Promise.reject(e); }}});
+        Object.assign(t.sdb, {connect: () => Promise.resolve({}), close: () => {}, exec: () => new Promise(() => {})});
+        t.provider.start();
+        const delays = [];
+        for (let i = 0; i < 6; i++) {
+            await settle(); await settle(); await settle();
             const pending = t.timers.filter(x => !x.cleared && x.ms >= 8000 && !x.fired);
             const timer = pending[pending.length - 1];
             delays.push(timer.ms);
@@ -116,27 +142,26 @@ function settle() { return new Promise(r => setImmediate(r)); }
         assert.equal(delays[0], 8000);
         assert(delays[2] > delays[0] && delays[5] > delays[2], 'retries slow down while the same failure repeats: ' + delays.join(','));
         assert(delays[5] <= policy.MAX_MS);
-        // Every failure writes the adapter state to disk: that writing is bounded too.
         const logged = Object.keys(t.files).filter(f => /vetro\.jsonl$/.test(f));
         assert(logged.length > 0);
         logged.forEach(f => assert(Buffer.byteLength(t.files[f]) <= policy.LOG_MAX_BYTES));
-        console.log('PASS repeated launch failures back off (' + delays.join(' ms, ') + ' ms)');
+        console.log('PASS non-handshake failures back off (' + delays.join(' ms, ') + ' ms)');
     }
 
     // --- the TV screen cuts a backoff wait short --------------------------------------------------------------
     // After a few failures the next attempt can be minutes away; opening Vetro on the TV starts it at once, at most every 20 s,
     // never while a launch is running, and without forgetting the failures.
     {
-        const t = load();
+        const t = load({'./root-preflight.js': {checkTarget: () => { const e = new Error('nope'); e.code = 'preflight-bad'; return Promise.reject(e); }}});
         let connects = 0, hang = false;
-        Object.assign(t.sdb, {connect: () => { connects++; if (hang) return new Promise(() => {}); const e = new Error('refused'); e.code = 'sdbRefused'; return Promise.reject(e); }});
+        Object.assign(t.sdb, {connect: () => { connects++; if (hang) return new Promise(() => {}); return Promise.resolve({}); }});
         t.provider.start();
         for (let i = 0; i < 3; i++) {
-            await settle(); await settle();
+            await settle(); await settle(); await settle();
             const timer = t.timers.filter(x => !x.cleared && !x.fired && x.ms >= 8000).pop();
             timer.fired = true; timer.cleared = true; timer.fn();
         }
-        await settle(); await settle();
+        await settle(); await settle(); await settle();
         const waiting = t.timers.filter(x => !x.cleared && !x.fired && x.ms >= 8000).pop();
         assert(waiting && waiting.ms > 8000, 'a backed-off relaunch is waiting');
         const failures = t.context.launchFailures, before = connects;
@@ -154,12 +179,12 @@ function settle() { return new Promise(r => setImmediate(r)); }
 
     // --- a TV where the agent can never start: the files written by persist() stay bounded -------------------
     {
-        const t = load();
-        Object.assign(t.sdb, {connect: () => { const e = new Error('refused ' + 'x'.repeat(200)); e.code = 'sdbRefused'; return Promise.reject(e); }});
+        const t = load({'./root-preflight.js': {checkTarget: () => { const e = new Error('nope ' + 'x'.repeat(200)); e.code = 'preflight-bad-' + 'x'.repeat(200); return Promise.reject(e); }}});
+        Object.assign(t.sdb, {connect: () => Promise.resolve({})});
         t.provider.start();
         let written = 0;
         for (let i = 0; i < 150; i++) {
-            await settle(); await settle();
+            await settle(); await settle(); await settle();
             const timer = t.timers.filter(x => !x.cleared && !x.fired && x.ms >= 8000).pop();
             timer.fired = true; timer.cleared = true;
             timer.fn();

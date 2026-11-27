@@ -21,6 +21,7 @@
 
 // ?slug=... read straight from the query string: the one parameter does not need a URL parser.
 var homeCleanup = require('./home-cleanup.js');
+var backgrounds = require('./dock-backgrounds.js');
 
 var SLUG_QUERY_RE = /[?&]slug=([^&#]*)/;
 var PLUGIN_QUERY_RE = /[?&]plugin=([^&#]*)/, ROW_QUERY_RE = /[?&]row=([^&#]*)/;
@@ -76,6 +77,8 @@ function definition(dock, options) {
                     ticks = 0;
                     Promise.resolve(dock.supervise(up)).then(function (result) { streak = result === 'running' ? streak + 1 : 0; },
                         function () { streak = 0; /* the next round tries again */ });
+                    // Keep the shuffle background's image pool fresh; the fetch throttles itself and never throws.
+                    try { backgrounds.tick(dock.readState().background === 'shuffle'); } catch (e) {}
                 }
             }
 
@@ -100,6 +103,7 @@ function definition(dock, options) {
                 if (p.action === 'closeIdleHome') return dock.setCloseIdleHome(p.on);
                 if (p.action === 'volumePill') return dock.setVolumePill(p.on);
                 if (p.action === 'volumeEdge') return dock.setVolumeEdge(p.edge);
+                if (p.action === 'background') return dock.setBackground(p.value);
                 if (p.action === 'numberPad') return dock.setNumberPad(p.on);
                 if (p.action === 'cards') return dock.setCards(p.cards);
                 if (p.action === 'resetRow') return dock.resetRow();

@@ -47,6 +47,13 @@ namespace Launcher
         private static Dock _dock, _appsDock, _inputsDock, _allDock;
         private static string _res;
         private static int _screenW = DefaultScreenW, _screenH = DefaultScreenH;
+        // Optional full-screen background behind the dock (Vetro mode only). A TV with no antenna/cable signal shows the live-TV
+        // app (org.tizen.tv-viewer) as a black screen; with --background set, a colour or image fills it while the launcher is open,
+        // on its own window one layer below the dock. Off without the flag: nothing changes. --background <#rrggbb | image path>.
+        private static IntPtr _bgWin, _bgObj;
+        private static bool _bgOn, _bgShown, _bgShuffle;
+        private static string _bgResDir, _bgFetchDir, _bgLastFile;
+        private static readonly Random _bgRand = new Random();
         private static IntPtr _clockTimer;
         private static readonly Efl.TaskCb ClockCb = OnClock;
 
@@ -537,6 +544,167 @@ namespace Launcher
             _dockMapped = on;
             _lastDockFlagMark = on ? Efl.ecore_time_get() : -100;
             OverlayFlag.Mark(OverlayFlag.DockPath, on, Log);
+            if (!on) HideBackground();   // the dock has gone: the live-TV screen comes back, so the fill goes with it
+        }
+
+        // ------------------------------------------------------------------ optional background behind the dock
+
+        /// <summary>#rrggbb or rrggbb into 0..255 channels. False for anything else (then --background is read as an image path).</summary>
+        private static bool ParseColor(string s, out int r, out int g, out int b)
+        {
+            r = g = b = 0;
+            if (s == null) return false;
+            string h = s.Length > 0 && s[0] == '#' ? s.Substring(1) : s;
+            if (h.Length != 6) return false;
+            foreach (char c in h) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+            r = Convert.ToInt32(h.Substring(0, 2), 16);
+            g = Convert.ToInt32(h.Substring(2, 2), 16);
+            b = Convert.ToInt32(h.Substring(4, 2), 16);
+            return true;
+        }
+
+        /// <summary>
+        /// Builds the background's own window (full screen, one layer below the dock, no focus) and its colour or image. Nothing is
+        /// mapped here: <see cref="ShowBackground"/> maps it when the dock opens over the empty live-TV screen. Custom launcher mode draws
+        /// none of ours, so it is skipped there.
+        /// </summary>
+        private static void SetupBackground(string spec, int w, int h)
+        {
+            if (string.IsNullOrEmpty(spec) || _homeLaunch != null) return;
+            _bgWin = Efl.elm_win_add(IntPtr.Zero, "tvlauncher-bg", Efl.ElmWinNotification);
+            if (_bgWin == IntPtr.Zero) { Log("background: window create failed"); return; }
+            Efl.elm_win_title_set(_bgWin, "tvlauncher-bg");
+            Efl.elm_win_borderless_set(_bgWin, true);
+            Efl.elm_win_alpha_set(_bgWin, false);              // opaque: it stands in for the black screen
+            Efl.elm_win_prop_focus_skip_set(_bgWin, true);     // never takes the remote; the dock above keeps the keys
+            Efl.efl_util_set_notification_window_level(_bgWin, NotificationLevelTop);
+            Efl.elm_win_layer_set(_bgWin, WindowLayer - 1);    // just below the dock's window so its glass stays on top
+            Efl.elm_win_aux_hint_add(_bgWin, "wm.policy.win.user.geometry", "1");
+            Efl.elm_win_aux_hint_add(_bgWin, "wm.comp.win.effect.enable", "0");
+            Efl.evas_object_move(_bgWin, 0, 0);
+            Efl.evas_object_resize(_bgWin, w, h);
+            IntPtr evas = Efl.evas_object_evas_get(_bgWin);
+            if (spec == "shuffle")
+            {
+                // A different royalty-free image on each show (PickBackground): the package's own res/backgrounds (offline fallback)
+                // plus the ones Vetro's service fetches into the share folder. The set is re-read on each show, so fresh ones appear.
+                _bgResDir = Path.Combine(AppContext.BaseDirectory, "res", "backgrounds");
+                _bgFetchDir = "/home/owner/share/vetro/backgrounds";
+                if (ListImages(_bgResDir).Length == 0 && ListImages(_bgFetchDir).Length == 0) { Log("background: shuffle but no images yet"); return; }
+                IntPtr shuffleImg = Efl.evas_object_image_add(evas);
+                Efl.evas_object_image_filled_set(shuffleImg, true);
+                Efl.evas_object_image_smooth_scale_set(shuffleImg, true);
+                Efl.evas_object_move(shuffleImg, 0, 0);
+                Efl.evas_object_resize(shuffleImg, w, h);
+                Efl.evas_object_show(shuffleImg);
+                _bgObj = shuffleImg;
+                _bgShuffle = true;
+                _bgOn = true;
+                Log("background: shuffle (bundled " + ListImages(_bgResDir).Length + " + fetched " + ListImages(_bgFetchDir).Length + ")");
+                return;
+            }
+            int r, g, b;
+            bool colour = ParseColor(spec, out r, out g, out b);
+            if (!colour)
+            {
+                IntPtr img = Efl.evas_object_image_add(evas);
+                Efl.evas_object_image_file_set(img, spec, null);
+                if (Efl.evas_object_image_load_error_get(img) == 0)
+                {
+                    Efl.evas_object_image_filled_set(img, true);
+                    Efl.evas_object_image_smooth_scale_set(img, true);
+                    Efl.evas_object_move(img, 0, 0);
+                    Efl.evas_object_resize(img, w, h);
+                    Efl.evas_object_show(img);
+                    _bgObj = img;
+                    Log("background: image " + spec);
+                }
+                else { Log("background: image load failed (" + spec + "), dark fill instead"); r = 0x12; g = 0x16; b = 0x1c; colour = true; }
+            }
+            if (colour)
+            {
+                IntPtr rect = Efl.evas_object_rectangle_add(evas);
+                Efl.evas_object_color_set(rect, r, g, b, 255);
+                Efl.evas_object_move(rect, 0, 0);
+                Efl.evas_object_resize(rect, w, h);
+                Efl.evas_object_show(rect);
+                _bgObj = rect;
+                Log("background: colour " + r + "," + g + "," + b);
+            }
+            _bgOn = true;
+        }
+
+        /// <summary>The id of the app filling the screen, from vconf; empty when none. Read through popen, off the entrance animation.</summary>
+        private static bool BackdropIsEmpty()
+        {
+            try
+            {
+                string front = Shell.Read("vconftool get memory/appfw/current_fullscreen_appid");
+                if (string.IsNullOrEmpty(front)) return true;
+                int i = front.IndexOf("value = ", StringComparison.Ordinal);
+                string id = (i >= 0 ? front.Substring(i + 8) : front).Trim();
+                int sp = id.IndexOf(' ');
+                if (sp > 0) id = id.Substring(0, sp);
+                if (id.Length == 0 || id == "(null)") return true;
+                // The live-TV viewer with no signal is the black screen the background is for; nothing else is covered.
+                return id.StartsWith("org.tizen.tv-viewer", StringComparison.Ordinal);
+            }
+            catch (Exception) { return false; }
+        }
+
+        /// <summary>Maps the background window when the dock opens over the empty live-TV screen, so the launcher is not over black.</summary>
+        private static void ShowBackground()
+        {
+            if (!_bgOn || _bgWin == IntPtr.Zero || _homeLaunch != null) return;
+            bool want = BackdropIsEmpty();
+            if (want == _bgShown) return;
+            if (want)
+            {
+                if (_bgShuffle) PickBackground();         // a fresh image each time the fill comes up
+                Efl.evas_object_show(_bgWin);            // its layer keeps it below the already-raised dock window
+            }
+            else Efl.evas_object_hide(_bgWin);
+            _bgShown = want;
+        }
+
+        private static void HideBackground()
+        {
+            if (_bgWin == IntPtr.Zero || !_bgShown) return;
+            Efl.evas_object_hide(_bgWin);
+            _bgShown = false;
+        }
+
+        /// <summary>The image files in a directory (jpg/png/bmp/gif), sorted; empty when the directory is missing or has none.</summary>
+        private static string[] ListImages(string dir)
+        {
+            try
+            {
+                if (!Directory.Exists(dir)) return new string[0];
+                var list = new List<string>();
+                foreach (string f in Directory.GetFiles(dir))
+                {
+                    string e = Path.GetExtension(f).ToLowerInvariant();
+                    if (e == ".jpg" || e == ".jpeg" || e == ".png" || e == ".bmp" || e == ".gif") list.Add(f);
+                }
+                list.Sort();
+                return list.ToArray();
+            }
+            catch (Exception) { return new string[0]; }
+        }
+
+        /// <summary>Re-reads both image sets and loads a random one into the background object, never the file shown last.</summary>
+        private static void PickBackground()
+        {
+            if (_bgObj == IntPtr.Zero) return;
+            var files = new List<string>();
+            files.AddRange(ListImages(_bgResDir));
+            files.AddRange(ListImages(_bgFetchDir));
+            if (files.Count == 0) return;
+            string pick = files[0];
+            if (files.Count > 1) { do { pick = files[_bgRand.Next(files.Count)]; } while (pick == _bgLastFile); }
+            _bgLastFile = pick;
+            Efl.evas_object_image_file_set(_bgObj, pick, null);
+            if (Efl.evas_object_image_load_error_get(_bgObj) != 0) Log("background: image load failed " + pick);
         }
 
         // ------------------------------------------------------------------ Vetro TV Tuner
@@ -600,6 +768,7 @@ namespace Launcher
             StartAnimator();
             ResetIdle();
             AskForLists();   // after the dock is on its way in: an app installed since the lists were written
+            ShowBackground();   // fill the empty live-TV screen behind the dock, when one is configured
         }
 
         // ------------------------------------------------------------------ lists written again by Vetro (an app installed or removed)
@@ -2801,6 +2970,7 @@ namespace Launcher
                 // Only what this run can show is built: in custom launcher mode the dock is never drawn (no pages, no cards), and of the
                 // Control center only the cards --cards names. Every use of a card is behind HasCard or the list of cards.
                 if (_homeLaunch == null) BuildPages();
+                SetupBackground(Arg(args, "--background"), screenW, screenH);
                 int cardsN = Math.Max(1, _cards.Length);
                 if (HasCard(CardKind.Tasks))
                 {

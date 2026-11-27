@@ -323,7 +323,16 @@ var timing = {firstConnect: null, reconnect: null, losses: 0};
 var startHr = null, loss = null, attemptTimes = null;
 function hrMs(since) { var d = process.hrtime(since); return Math.round(d[0] * 1000 + d[1] / 1e6); }
 function notifyAgent(up) { agentListeners.slice().forEach(function (fn) { try { fn(up); } catch (e) { /* a listener never breaks the adapter */ } }); }
-function fastRetry() { return lossHr !== null && hrMs(lossHr) < FAST_WINDOW_MS && /^sdb-handshake:/.test(lastFailure || ''); }
+// A refused SDB handshake is retried every FAST_RETRY_MS (not the back-off) while there is reason to expect sdbd up soon: after a
+// stable agent was lost (wake from standby), and — new — before the first connect of this run, for FAST_WINDOW_MS of awake time
+// after the service started. At a cold boot sdbd is often not up yet when Vetro first tries, so without this the agent waited out
+// an 8 s+ back-off instead of launching the moment sdbd answers. Only handshake refusals qualify (local socket calls, no process
+// on the TV), and they do not grow launchFailures, so the back-off after the window is unchanged.
+function fastRetry() {
+    if (!/^sdb-handshake:/.test(lastFailure || '')) return false;
+    if (lossHr !== null) return hrMs(lossHr) < FAST_WINDOW_MS;
+    return !agentConnected && startHr !== null && hrMs(startHr) < FAST_WINDOW_MS;
+}
 
 function pushAttempt(entry) {
     state.attempts.push(entry);
