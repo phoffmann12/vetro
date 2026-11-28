@@ -31,7 +31,7 @@ Additions on top of upstream Vetro 0.7.2, developed and used on a QN90A (2021, T
 - **Launcher background.** A colour, an image or `shuffle` (a different royalty‑free image on each open, 4K pool from picsum.photos plus an offline set) behind the launcher, only over the empty live‑TV screen, never over an app or an HDMI picture. [Guide](app/docs/LAUNCHER-BACKGROUND.md)
 - **Launcher at power-on, also on 2021 TVs.** After a cold boot the launcher comes up by itself over Live TV on the tuner, and takes Samsung's Home off the screen when it came up first.
 - **Faster cold boot.** Refused SDB handshakes are retried every 2 s before the first connect (as after a wake), the launcher is shown right after it starts, and the root agent's key pair is made in the background.
-- **Reset picture.** An optional pill in the launcher row switches the picture mode to Intelligent (or Dynamic where that cannot be set) and back to Filmmaker Mode, against the stripes a QN90A shows after a long run without a cold boot. Always ends on Filmmaker Mode. From three pills on, the pills stand in two columns.
+- **Reset picture.** An optional pill in the launcher row switches to Intelligent (the Intelligent Mode switch on 2021 TVs, the picture mode on newer ones, Dynamic where neither works) and back to Filmmaker Mode, against the stripes a QN90A shows after a long run without a cold boot. Always ends on Filmmaker Mode. From three pills on, the pills stand in two columns.
 - **Building and deploying this fork** from source (NixOS toolchain, Partner signing, install through TV‑Store): [guide](app/docs/BUILD-AND-DEPLOY.md).
 
 ## What's new in 0.7.2

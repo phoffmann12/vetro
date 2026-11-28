@@ -995,24 +995,47 @@ Dock.prototype.inputEntries = function () {
 };
 
 // ---- "Reset picture" (fork addition, 2026-11-28) -------------------------------------------------------------------------------
-// After a long run without a cold boot a QN90A shows stripes that only go when the picture mode is switched to Intelligent and back.
-// Read on that TV: Intelligent is avocd's 589824 (Vetro's "Adaptive Picture", 589825 for HDR), Filmmaker Mode 655360 (655361 HDR).
-// The switch changes a dozen processing values (Motion Plus, LED Clear Motion, Clean View, contrast enhancer, colour space...) and the
-// way back puts every Filmmaker value back exactly as it was, so the reset loses nothing. The mode always ends on Filmmaker Mode (the
-// owner's choice), whatever it was before. Each variant is taken when the TV offers it now (CheckPictureModeByMode), the SDR one
-// otherwise. One root command; it holds the agent for about PICTURE_DWELL_S + 2 s.
-// Seen on the QN90A (2026-11-28): SetPictureMode refuses 589824 (answer -1; the code's "Adaptive Picture ... dimmed on 2021"): on 2021
-// firmware Intelligent is the aitech provider's Intelligent Mode switch, not an avocd mode. Until that switch is wired, a refused
-// Intelligent falls back to Dynamic as the step in between (it changes the processing too), and the result says which way it went.
-// GetPictureMode answers two numbers ("ii 655360 0"): the first one is the mode.
+// After a long run without a cold boot a QN90A shows stripes that only go when Intelligent is switched on and off again. The reset does
+// that and always ends on Filmmaker Mode (the owner's choice), whatever the mode was before. One root command per way; a way holds the
+// agent for about PICTURE_DWELL_S + 2 s. Read on that TV: Intelligent is avocd's picture mode 589824 (589825 for HDR, Vetro's card calls
+// it "Adaptive Picture"), Filmmaker Mode 655360 (655361 HDR). GetPictureMode answers two numbers ("ii 655360 0"): the first is the mode.
 var PICTURE_INTELLIGENT = [589824, 589825], PICTURE_DYNAMIC = [65536, 393224], PICTURE_FILMMAKER = [655360, 655361], PICTURE_DWELL_S = 3;
+var AVOC_CALL = 'A="busctl --system --timeout=3 call org.tizen.tv.avoc /org/tizen/tv/avoc org.tizen.tv.avoc.AvOutputControl"';
+var PICTURE_SH = [
+    AVOC_CALL,
+    'mode() { $A GetPictureMode i 1 2>/dev/null | sed -n "s/^[a-z]* \\(-*[0-9][0-9]*\\).*/\\1/p" | head -n 1; }',
+    'setm() { $A SetPictureMode ii $1 1 2>&1 | head -n 1 | tr " " "_"; }',
+    // each variant when the TV offers it now (CheckPictureModeByMode 1), the SDR one otherwise
+    'pick() { for m in "$@"; do case "$($A CheckPictureModeByMode i $m 2>/dev/null)" in "i 1"*) echo $m; return 0;; esac; done; echo "$1"; }',
+    'f=$(pick ' + PICTURE_FILMMAKER.join(' ') + ')'
+];
+// The first way, 2021 firmware (QN90A, 2026-11-28): Intelligent there is not a picture mode Vetro can set (CheckPictureModeByMode 2,
+// SetPictureMode 589824 answers -1) but the Intelligent Mode switch of Settings > General > Intelligent Mode Settings. Watched on the
+// TV while the owner turned it on and off: the menu's aitech provider writes the vconf key db/aitech/enable, and avocd answers it by
+// itself (signal AiTechIlluminationStatus 1, the picture mode reads 589824; back to False: status 0 and the mode before). avocd's own
+// SetAiIllumination answers 0 but changes nothing, so the service writes the same key the menu writes. The key ends False, as the
+// owner keeps it; a TV without the key skips this way. Intelligent counts as reached when the TV reads an Intelligent mode in between.
+var AITECH_KEY = 'db/aitech/enable';
+function aitechRefreshScript() {
+    return PICTURE_SH.concat([
+        'en() { vconftool get ' + AITECH_KEY + ' 2>/dev/null | sed -n "s/.*value = \\([A-Za-z0-9]*\\).*/\\1/p" | head -n 1; }',
+        'seten() { vconftool set -f -t bool ' + AITECH_KEY + ' $1 >/dev/null 2>&1; }',
+        'before=$(mode); e0=$(en)',
+        '[ -n "$e0" ] || { echo "before=$before via=intelligent skip=no_aitech_key"; exit 0; }',
+        'seten 1',
+        'sleep ' + PICTURE_DWELL_S,
+        'mid=$(mode); emid=$(en)',
+        'seten 0; sleep 1; after=$(mode); eafter=$(en)',
+        '[ "$eafter" = False ] || { seten 0; sleep 1; eafter=$(en); after=$(mode); }',
+        'r2=-; [ "$after" = "$f" ] || { r2=$(setm $f); sleep 1; after=$(mode); }',
+        'echo "before=$before via=intelligent step=' + PICTURE_INTELLIGENT[0] + ' mid=$mid filmmaker=$f after=$after e0=$e0 emid=$emid eafter=$eafter set2=$r2"'
+    ]).join('\n');
+}
+// The second way, when the first one is missing or does not reach Intelligent: Intelligent as a picture mode (2022+ firmware offers
+// it), or Dynamic as the step in between when the TV refuses it (it changes the processing too), then Filmmaker Mode.
 function pictureRefreshScript() {
-    return [
-        'A="busctl --system --timeout=3 call org.tizen.tv.avoc /org/tizen/tv/avoc org.tizen.tv.avoc.AvOutputControl"',
-        'mode() { $A GetPictureMode i 1 2>/dev/null | sed -n "s/^[a-z]* \\(-*[0-9][0-9]*\\).*/\\1/p" | head -n 1; }',
-        'setm() { $A SetPictureMode ii $1 1 2>&1 | head -n 1 | tr " " "_"; }',
-        'pick() { for m in "$@"; do case "$($A CheckPictureModeByMode i $m 2>/dev/null)" in "i 1"*) echo $m; return 0;; esac; done; echo "$1"; }',
-        'i=$(pick ' + PICTURE_INTELLIGENT.join(' ') + '); d=$(pick ' + PICTURE_DYNAMIC.join(' ') + '); f=$(pick ' + PICTURE_FILMMAKER.join(' ') + ')',
+    return PICTURE_SH.concat([
+        'i=$(pick ' + PICTURE_INTELLIGENT.join(' ') + '); d=$(pick ' + PICTURE_DYNAMIC.join(' ') + ')',
         'before=$(mode); via=intelligent; step=$i',
         'r1=$(setm $i)',
         '[ "$r1" = "i_0" ] || { via=dynamic; step=$d; r1="$r1/$(setm $d)"; }',
@@ -1021,69 +1044,7 @@ function pictureRefreshScript() {
         'r2=$(setm $f); sleep 1; after=$(mode)',
         '[ "$after" = "$f" ] || { r2="$r2/$(setm $f)"; sleep 1; after=$(mode); }',
         'echo "before=$before via=$via step=$step mid=$mid filmmaker=$f after=$after set1=$r1 set2=$r2"'
-    ].join('\n');
-}
-// 2021 firmware: Intelligent is avocd's adaptive mode (CheckAdaptiveMode / GetAdaptiveMode / SetAdaptiveMode, found with pictureProbe
-// on the QN90A, 2026-11-28), not a picture mode. Before the first write the service reads SetAdaptiveMode's argument names from the
-// introspection and uses it only when they say which argument is the value and which the type; otherwise it never touches it.
-// The way: adaptive on (1) -> PICTURE_DWELL_S -> adaptive off (0) -> Filmmaker Mode, each read back. Intelligent counts as reached
-// when the TV then reads the Intelligent picture mode (589824); if not, adaptive is switched off again and the Dynamic way
-// above runs instead. Adaptive always ends off, so the picture always ends on Filmmaker Mode.
-var AVOC_XML = 'busctl --system --xml-interface introspect org.tizen.tv.avoc /org/tizen/tv/avoc org.tizen.tv.avoc.AvOutputControl';
-function adaptiveReadScript() {
-    return [
-        'A="busctl --system --timeout=3 call org.tizen.tv.avoc /org/tizen/tv/avoc org.tizen.tv.avoc.AvOutputControl"',
-        AVOC_XML + ' 2>/dev/null | grep -A6 -E "name=.(Set|Get)AdaptiveMode" | head -n 20',
-        'echo "check=$($A CheckAdaptiveMode 2>&1 | head -n 1 | tr " " "_")"',
-        'echo "pm=$($A CheckPictureModeByMode i ' + PICTURE_INTELLIGENT[0] + ' 2>&1 | head -n 1 | tr " " "_")"'
-    ].join('\n');
-}
-// The in (or out) argument names of one method, in order, from introspection XML.
-function methodArgs(xml, method, direction) {
-    var m = new RegExp('<method name="' + method + '">([\\s\\S]*?)(?:</method>|$)').exec(String(xml || ''));
-    if (!m) return null;
-    var out = [], re = /<arg\b([^>]*)\/?>/g, a;
-    while ((a = re.exec(m[1]))) {
-        var name = /name="([^"]*)"/.exec(a[1]), dir = /direction="([^"]*)"/.exec(a[1]);
-        if ((dir ? dir[1] : 'in') === direction) out.push(name ? name[1] : '');
-    }
-    return out;
-}
-// How to call SetAdaptiveMode: 'value-type', 'type-value', or null when the names do not say it (or the TV does not offer it).
-function adaptivePlan(text) {
-    var check = /check=([^\s]*)/.exec(String(text || '')), pm = /pm=([^\s]*)/.exec(String(text || ''));
-    if (pm && pm[1] === 'i_1') return null;   // Intelligent is a picture mode the TV offers (2022+): the picture-mode way does it
-    if (!check || check[1] !== 'i_1') return null;
-    var args = methodArgs(text, 'SetAdaptiveMode', 'in');
-    if (!args || args.length !== 2) return null;
-    var isType = function (n) { return /^type$|_type$|^type_/i.test(n); };
-    var isValue = function (n) { return /mode|value|enable|onoff|^on$|status|adaptive/i.test(n) && !isType(n); };
-    if (isValue(args[0]) && isType(args[1])) return 'value-type';
-    if (isType(args[0]) && isValue(args[1])) return 'type-value';
-    return null;
-}
-function adaptiveRefreshScript(plan) {
-    var set = plan === 'type-value' ? '1 $1' : '$1 1';
-    return [
-        'A="busctl --system --timeout=3 call org.tizen.tv.avoc /org/tizen/tv/avoc org.tizen.tv.avoc.AvOutputControl"',
-        'num() { sed -n "s/^[a-z]* \\(-*[0-9][0-9]*\\).*/\\1/p" | head -n 1; }',
-        'mode() { $A GetPictureMode i 1 2>/dev/null | num; }',
-        'amode() { $A GetAdaptiveMode i 1 2>/dev/null | num; }',
-        'setm() { $A SetPictureMode ii $1 1 2>&1 | head -n 1 | tr " " "_"; }',
-        'seta() { $A SetAdaptiveMode ii ' + set + ' 2>&1 | head -n 1 | tr " " "_"; }',
-        'pick() { for m in "$@"; do case "$($A CheckPictureModeByMode i $m 2>/dev/null)" in "i 1"*) echo $m; return 0;; esac; done; echo "$1"; }',
-        'f=$(pick ' + PICTURE_FILMMAKER.join(' ') + ')',
-        'before=$(mode); a0=$(amode)',
-        // only from the state seen on the TV (adaptive 0, Intelligent off): no value of unknown meaning is ever written
-        '[ "$a0" = 0 ] || { echo "before=$before via=intelligent skip=a0_$a0"; exit 0; }',
-        'r1=$(seta 1)',
-        'sleep ' + PICTURE_DWELL_S,
-        'mid=$(mode); amid=$(amode)',
-        'r0=$(seta 0); r2=$(setm $f); sleep 1; after=$(mode); aafter=$(amode)',
-        '[ "$after" = "$f" ] || { r2="$r2/$(setm $f)"; sleep 1; after=$(mode); }',
-        '[ "${aafter:-0}" = 0 ] || { r0="$r0/$(seta 0)"; sleep 1; aafter=$(amode); after=$(mode); }',
-        'echo "before=$before via=intelligent step=' + PICTURE_INTELLIGENT[0] + ' mid=$mid filmmaker=$f after=$after a0=$a0 amid=$amid aafter=$aafter set1=$r1 set0=$r0 set2=$r2"'
-    ].join('\n');
+    ]).join('\n');
 }
 function parseRefresh(r, now) {
     var out = String(r && r.stdout || ''), v = {};
@@ -1092,44 +1053,38 @@ function parseRefresh(r, now) {
     var res = {via: v.via || null, before: num('before'), step: num('step'), mid: num('mid'), filmmaker: num('filmmaker'), after: num('after'),
         set1: v.set1 || null, set2: v.set2 || null, at: now};
     if (v.skip) { res.ok = false; res.reached = false; res.skipped = v.skip; return res; }
-    if (v.via === 'intelligent' && v.amid !== undefined) {
-        res.adaptive = {before: num('a0'), mid: num('amid'), after: num('aafter'), on: v.set1 || null, off: v.set0 || null};
-        var reached = res.mid === res.step;   // the TV reads the Intelligent picture mode, as it did when the owner switched by hand
-        res.ok = reached && res.after !== null && res.after === res.filmmaker && res.adaptive.after === 0;
-        res.reached = reached;
-        if (!res.ok) res.error = r && r.timed_out ? 'The TV did not answer in time' : !reached ? 'Intelligent Mode did not switch on'
-            : res.adaptive.after !== 0 ? 'Intelligent Mode did not switch off' : 'The TV did not end on Filmmaker Mode';
+    var timedOut = r && r.timed_out;
+    if (v.eafter !== undefined) {
+        res.way = 'aitech';
+        res.aitech = {before: v.e0 || null, mid: v.emid || null, after: v.eafter || null};
+        res.reached = PICTURE_INTELLIGENT.indexOf(res.mid) >= 0;   // the TV reads Intelligent, as it did when the owner switched by hand
+        res.ok = res.reached && res.after !== null && res.after === res.filmmaker && v.eafter === 'False';
+        if (!res.ok) res.error = timedOut ? 'The TV did not answer in time' : !res.reached ? 'Intelligent Mode did not switch on'
+            : v.eafter !== 'False' ? 'Intelligent Mode did not switch off' : 'The TV did not end on Filmmaker Mode';
         return res;
     }
+    res.way = 'picture-mode';
     res.ok = res.after !== null && res.after === res.filmmaker && res.mid !== null && res.mid === res.step;
-    if (!res.ok) res.error = r && r.timed_out ? 'The TV did not answer in time'
+    if (!res.ok) res.error = timedOut ? 'The TV did not answer in time'
         : res.mid === null || res.after === null ? 'The picture mode could not be read back'
         : res.mid !== res.step ? 'The TV did not switch to the step mode (' + res.via + ')' : 'The TV did not end on Filmmaker Mode';
     return res;
 }
-// Runs the reset. Resolves {ok, via, before, step, mid, filmmaker, after, set1, set2, adaptive?, at}: ok when the TV went through the
-// step (Intelligent, or Dynamic when Intelligent cannot be used) and reads Filmmaker Mode at the end. Never two at once.
+// Runs the reset. Resolves {ok, way, via, before, step, mid, filmmaker, after, set1, set2, aitech?, at}: ok when the TV went through the
+// step (Intelligent, or Dynamic when Intelligent cannot be used) and reads Filmmaker Mode at the end. Never two at once. When the first
+// way does not reach Intelligent, the second runs and the first try stays in the result as aitechTry.
 Dock.prototype.pictureRefresh = function () {
     var self = this;
     if (this.pictureBusy) return Promise.resolve({ok: false, error: 'A picture reset is already running'});
     this.pictureBusy = true;
-    function dynamicWay(note) {
-        return self.execute(wrap(pictureRefreshScript()), 30000).then(function (r) {
-            var res = parseRefresh(r, self.now());
-            if (note) res.intelligent = note;
+    return this.execute(wrap(aitechRefreshScript()), 30000).then(function (r) {
+        var first = parseRefresh(r, self.now());
+        if (first.ok || first.reached) return first;   // reached but not cleanly back: reported as it is, not hidden behind a second switch
+        return self.execute(wrap(pictureRefreshScript()), 30000).then(function (r2) {
+            var res = parseRefresh(r2, self.now());
+            res.intelligent = first.skipped ? 'no Intelligent Mode switch on this TV' : 'Intelligent Mode did not switch on (' + (first.mid === null ? 'mode not read' : first.mid) + ')';
+            res.aitechTry = first;
             return res;
-        });
-    }
-    // The plan is read once per run of the service (one introspection): 'value-type', 'type-value' or 'none'.
-    var planned = this.adaptivePlanned ? Promise.resolve(this.adaptivePlanned)
-        : this.execute(wrap(adaptiveReadScript()), 10000).then(function (r) { return (self.adaptivePlanned = adaptivePlan(r && r.stdout) || 'none'); },
-            function () { return 'none'; });
-    return planned.then(function (plan) {
-        if (plan === 'none') return dynamicWay('not offered as adaptive mode on this TV');
-        return self.execute(wrap(adaptiveRefreshScript(plan)), 30000).then(function (r) {
-            var res = parseRefresh(r, self.now());
-            if (res.ok || res.reached) return res;   // reached but not cleanly back: reported as it is, not hidden behind a second switch
-            return dynamicWay(res.skipped ? 'adaptive mode was not off before (' + res.skipped + '), left alone' : 'adaptive mode did not switch on (' + (res.adaptive && res.adaptive.on) + ')');
         });
     }).then(function (res) {
         self.pictureRefreshLast = res;
@@ -1139,31 +1094,24 @@ Dock.prototype.pictureRefresh = function () {
         return self.pictureRefreshLast;
     }).then(function (res) { self.pictureBusy = false; return res; });
 };
-// Read-only look at how this TV handles picture modes and Intelligent Mode, to wire the real Intelligent switch: avocd's picture
-// methods and their arguments, which modes it offers now, the D-Bus names and service files around aitech / Intelligent Mode,
-// the identifiers in the aitech menu provider, and a few vconf trees. Fixed commands only, every part cut short; nothing is changed.
+// Read-only look at how this TV handles the reset: avocd's picture methods, the modes it offers now, the mode it reads, and the
+// Intelligent Mode switch (the vconf key and avocd's view of it). Fixed commands only; nothing is changed.
 function pictureProbeScript() {
     var AV = 'org.tizen.tv.avoc /org/tizen/tv/avoc org.tizen.tv.avoc.AvOutputControl';
-    var NAMES = 'grep -iE "aitech|eden|intellig|adaptive|aisound"';
     return [
-        'A="busctl --system --timeout=3 call ' + AV + '"',
-        'echo "== avoc picture methods"; busctl --system introspect ' + AV + ' 2>/dev/null | grep -iE "picture|adaptive|intellig|eden|aimode" | head -n 60',
-        'echo "== avoc xml (picture mode)"; busctl --system --xml-interface introspect ' + AV + ' 2>/dev/null | grep -A6 -E "name=.(Set|Get|Check)PictureMode" | head -n 60',
+        AVOC_CALL,
+        'echo "== avoc picture methods"; busctl --system introspect ' + AV + ' 2>/dev/null | grep -iE "picture|adaptive|illumination" | head -n 40',
         'echo "== modes offered"; for m in ' + PICTURE_INTELLIGENT.concat(PICTURE_DYNAMIC, PICTURE_FILMMAKER, [65537]).join(' ') + '; do echo "$m $($A CheckPictureModeByMode i $m 2>&1 | head -n 1)"; done',
-        'echo "get i 1: $($A GetPictureMode i 1 2>&1 | head -n 1)"; echo "get i 0: $($A GetPictureMode i 0 2>&1 | head -n 1)"',
-        'echo "== system bus"; busctl --system list --no-pager 2>/dev/null | ' + NAMES + ' | head -n 30',
-        'echo "== user bus"; DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/5001/dbus/user_bus_socket busctl --user list --no-pager 2>/dev/null | ' + NAMES + ' | head -n 30',
-        'echo "== dbus service files"; for f in $(grep -liE "aitech|eden|intellig" /usr/share/dbus-1/system-services/* /usr/share/dbus-1/services/* 2>/dev/null | head -n 10); do echo "-- $f"; grep -E "^(Name|Exec|User|SystemdService)=" "$f"; done',
-        'for n in $(busctl --system list --no-pager 2>/dev/null | awk \'{print $1}\' | grep -iE "aitech|eden|intellig" | head -n 4); do echo "== tree $n"; for p in $(busctl --system tree --list "$n" 2>/dev/null | head -n 6); do echo "-- $p"; busctl --system introspect "$n" "$p" 2>/dev/null | grep -E " method | property " | head -n 50; done; done',
-        'echo "== aitech files"; find /usr/lib /usr/lib64 /usr/apps /opt/usr/apps /usr/bin /usr/share/menu -maxdepth 4 -iname "*aitech*" 2>/dev/null | head -n 30',
-        'echo "== provider strings"; for f in $(find /usr/lib /usr/lib64 /usr/apps /opt/usr/apps -maxdepth 5 -iname "*aitech*" \\( -name "*.so*" -o -name "*.dll" \\) 2>/dev/null | head -n 4); do echo "-- $f"; grep -aoE "org\\.tizen\\.[A-Za-z0-9_.]{3,80}|com\\.samsung\\.[A-Za-z0-9_.]{3,80}|/org/[A-Za-z0-9_/]{3,80}|[A-Za-z]{0,30}(Intelligent|Adaptive|Eden)[A-Za-z]{0,40}|(db|memory|file)/[A-Za-z0-9_/.-]{3,80}" "$f" 2>/dev/null | sort -u | head -n 100; done',
-        'echo "== vconf"; for k in db/aitech memory/aitech db/menu/aitech db/eden memory/eden db/menu/picture/intelligent; do vconftool get -r "$k" 2>/dev/null | head -n 25; done',
+        'echo "get i 1: $($A GetPictureMode i 1 2>&1 | head -n 1)"',
+        'echo "== intelligent mode"; vconftool get ' + AITECH_KEY + ' 2>&1 | head -n 1',
+        'echo "ai illumination: $($A GetAiIllumination 2>&1 | head -n 1) check: $($A CheckAiIllumination 2>&1 | head -n 1)"',
+        'echo "front: $(vconftool get memory/appfw/current_fullscreen_appid 2>/dev/null | sed -n "s/.*value = \\([^ ]*\\).*/\\1/p") source: $(vconftool get memory/system/source_type 2>/dev/null | sed -n "s/.*value = \\(-*[0-9][0-9]*\\).*/\\1/p")"',
         'true'
     ].join('\n');
 }
 Dock.prototype.pictureProbe = function () {
-    return this.execute(wrap(pictureProbeScript()), 60000).then(function (r) {
-        return {ok: !!r && !r.timed_out, text: String(r && r.stdout || '').slice(0, 120000)};
+    return this.execute(wrap(pictureProbeScript()), 30000).then(function (r) {
+        return {ok: !!r && !r.timed_out, text: String(r && r.stdout || '').slice(0, 20000)};
     });
 };
 // The "Reset picture" pill at the end of the launcher's row (after All apps and Samsung Home). A list option: the lists are written
@@ -1749,5 +1697,5 @@ Dock.prototype.checkCustomApp = function (appId) {
     }, function () { return null; });
 };
 
-module.exports = {adaptivePlan: adaptivePlan, methodArgs: methodArgs, HOME_PICTURE_SCRIPT: HOME_PICTURE_SCRIPT, HOME_ON_SCREEN_AWK: HOME_ON_SCREEN_AWK, idleHomeScript: idleHomeScript, parseAudio: parseAudio, rowAfter: rowAfter, cleanRow: cleanRow, Dock: Dock, runningCheck: runningCheck, parseCheck: parseCheck, STATE_FILE: STATE_FILE, APPS_FILE: APPS_FILE, CUSTOM_APPS_FILE: CUSTOM_APPS_FILE,
+module.exports = {HOME_PICTURE_SCRIPT: HOME_PICTURE_SCRIPT, HOME_ON_SCREEN_AWK: HOME_ON_SCREEN_AWK, idleHomeScript: idleHomeScript, parseAudio: parseAudio, rowAfter: rowAfter, cleanRow: cleanRow, Dock: Dock, runningCheck: runningCheck, parseCheck: parseCheck, STATE_FILE: STATE_FILE, APPS_FILE: APPS_FILE, CUSTOM_APPS_FILE: CUSTOM_APPS_FILE,
     customCandidate: customCandidate, customAppCheck: customAppCheck, hexLabel: hexLabel, LOG_FILE: LOG_FILE, shardCardText: shardCardText, cleanCards: cleanCards};

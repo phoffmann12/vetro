@@ -1,41 +1,44 @@
 'use strict';
 // "Reset picture" (fork addition 2026-11-28): the pill in the launcher row, and the service's switch to Intelligent and back to
-// Filmmaker Mode. Every root command the service sends runs in a real shell against a fake busctl that keeps avocd's state in files
-// (picture mode, adaptive mode) and answers like the QN90A: GetPictureMode gives two numbers, 589824 is not a choosable picture mode
-// there (CheckPictureModeByMode 2, SetPictureMode -1), and Intelligent is reached through SetAdaptiveMode instead.
+// Filmmaker Mode. Every root command the service sends runs in a real shell against a fake busctl and vconftool that keep the TV's
+// state in files and answer like the QN90A: GetPictureMode gives two numbers, 589824 is not a picture mode Vetro can set there
+// (CheckPictureModeByMode 2, SetPictureMode -1), and Intelligent comes from the Intelligent Mode switch db/aitech/enable: while it is
+// True avocd reads 589824, back to False it reads the mode from before.
 const assert = require('assert').strict, fs = require('fs'), os = require('os'), path = require('path');
 const {execFileSync} = require('child_process');
 const catalog = require('../service/dock-catalog.js');
-const {Dock, adaptivePlan, methodArgs} = require('../service/dock.js');
+const {Dock} = require('../service/dock.js');
 
 const decode = cmd => Buffer.from(cmd.split(' ')[1], 'base64').toString('utf8');
 function dock(execute) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vetro-picture-'));
     return new Dock({execute, dir: tmp, stateFile: path.join(tmp, 'state.json'), appsFile: path.join(tmp, 'apps.tsv'), sleep: async () => {}, now: () => 1234, uptime: () => 9999});
 }
-const xml = (a, b) => '<method name="SetAdaptiveMode">\n  <arg type="i" name="' + a + '" direction="in"/>\n  <arg type="i" name="' + b + '" direction="in"/>\n' +
-    '  <arg type="i" name="ret" direction="out"/>\n</method>\n<method name="GetAdaptiveMode">\n  <arg type="i" name="type" direction="in"/>\n' +
-    '  <arg type="i" name="mode" direction="out"/>\n  <arg type="i" name="ret" direction="out"/>\n</method>';
 
-// A fake avocd. opts: offered (choosable picture modes), args (SetAdaptiveMode's in-argument names), order ('value-type' | 'type-value':
-// where it really reads the value), adaptiveCheck, refuseAdaptive, refuse (picture modes SetPictureMode answers -1 to).
+// A fake TV. opts: offered (choosable picture modes), refuse (modes SetPictureMode answers -1 to), start (the mode), aitech ('react':
+// avocd follows the key, as on the QN90A; 'deaf': the key is written but the picture does not change; 'missing': no such key),
+// aitech0 (the key's value before), stuck (the first write of False does not take).
 function tv(opts) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vetro-avoc-')), bin = path.join(dir, 'bin'), mode = path.join(dir, 'mode'), ad = path.join(dir, 'adaptive'), log = path.join(dir, 'calls');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vetro-avoc-')), bin = path.join(dir, 'bin'), mode = path.join(dir, 'mode'), key = path.join(dir, 'aitech'), log = path.join(dir, 'calls');
     fs.mkdirSync(bin);
-    const o = Object.assign({offered: [65536, 655360, 65537], args: ['mode', 'type'], order: 'value-type', adaptiveCheck: 1, refuseAdaptive: false, refuse: [589824, 589825]}, opts);
+    const o = Object.assign({offered: [65536, 655360, 65537], refuse: [589824, 589825], aitech: 'react', aitech0: 'False', stuck: false}, opts);
     const has = list => 'case " ' + list.join(' ') + ' " in *" $9 "*) ';
     fs.writeFileSync(path.join(bin, 'busctl'), '#!/bin/sh\n' +
-        'if [ "$3" = introspect ]; then cat <<\'XML\'\n' + xml(o.args[0], o.args[1]) + '\nXML\nexit 0; fi\n' +
-        'v=$9; [ "' + o.order + '" = type-value ] && v=${10}\n' +
         'case "$7" in\n' +
-        '  CheckAdaptiveMode) echo "i ' + o.adaptiveCheck + '";;\n' +
         '  CheckPictureModeByMode) ' + has(o.offered) + 'echo "i 1";; *) echo "i 2";; esac;;\n' +
-        '  GetPictureMode) if [ "$(cat ' + ad + ')" = 1 ]; then echo "ii 589824 0"; else echo "ii $(cat ' + mode + ') 0"; fi;;\n' +
-        '  GetAdaptiveMode) echo "ii $(cat ' + ad + ') 0";;\n' +
+        '  GetPictureMode) if [ "' + o.aitech + '" = react ] && [ "$(cat ' + key + ')" = True ]; then echo "ii 589824 0"; else echo "ii $(cat ' + mode + ') 0"; fi;;\n' +
         '  SetPictureMode) echo "setm $9" >> ' + log + '; ' + has(o.refuse) + 'echo "i -1"; exit 0;; esac; echo "$9" > ' + mode + '; echo "i 0";;\n' +
-        '  SetAdaptiveMode) echo "seta $v" >> ' + log + '; ' + (o.refuseAdaptive ? 'echo "i -1"; exit 0; ' : '') + 'echo "$v" > ' + ad + '; echo "i 0";;\n' +
         'esac\n', {mode: 0o755});
-    fs.writeFileSync(mode, String(o.start || 655360)); fs.writeFileSync(ad, String(o.adaptive0 || 0));
+    fs.writeFileSync(path.join(bin, 'vconftool'), '#!/bin/sh\n' +
+        '[ "$2" = db/aitech/enable ] || [ "$5" = db/aitech/enable ] || exit 1\n' +
+        (o.aitech === 'missing' ? 'echo "Error: Get: No such file or directory" >&2; exit 1\n' : '') +
+        'case "$1" in\n' +
+        '  get) echo "db/aitech/enable, value = $(cat ' + key + ') (Boolean)";;\n' +
+        '  set) echo "seten $6" >> ' + log + '; v=False; [ "$6" = 1 ] && v=True\n' +
+        '       if [ "$v" = False ] && [ "' + o.stuck + '" = true ] && [ ! -e ' + key + '.once ]; then : > ' + key + '.once; exit 0; fi\n' +
+        '       echo $v > ' + key + ';;\n' +
+        'esac\n', {mode: 0o755});
+    fs.writeFileSync(mode, String(o.start || 655360)); fs.writeFileSync(key, o.aitech0);
     const scripts = [];
     const execute = async cmd => {
         const script = decode(cmd).replace(/sleep \d+/g, 'sleep 0');
@@ -43,7 +46,7 @@ function tv(opts) {
         return {exit_code: 0, stdout: execFileSync('/bin/sh', ['-c', script], {env: {PATH: bin + ':' + process.env.PATH}}).toString()};
     };
     const calls = () => { try { return fs.readFileSync(log, 'utf8').trim().split('\n'); } catch (e) { return []; } };
-    return {execute, scripts, calls, mode: () => +fs.readFileSync(mode, 'utf8'), adaptive: () => +fs.readFileSync(ad, 'utf8')};
+    return {execute, scripts, calls, mode: () => +fs.readFileSync(mode, 'utf8'), aitech: () => fs.readFileSync(key, 'utf8').trim()};
 }
 
 (async () => {
@@ -56,61 +59,48 @@ function tv(opts) {
     assert.ok(/^allapps\t/.test(lines[lines.length - 3]) && /^samsunghome\t/.test(lines[lines.length - 2]), 'after All apps and Samsung Home');
     console.log('PASS Reset picture pill: written after the two pills only when switched on');
 
-    // --- reading SetAdaptiveMode's arguments ---------------------------------------------------------------------
-    assert.deepEqual(methodArgs(xml('mode', 'type'), 'SetAdaptiveMode', 'in'), ['mode', 'type']);
-    assert.deepEqual(methodArgs(xml('mode', 'type'), 'GetAdaptiveMode', 'out'), ['mode', 'ret']);
-    const t = (a, b, check = 'i_1', pm = 'i_2') => adaptivePlan(xml(a, b) + '\ncheck=' + check + '\npm=' + pm);
-    assert.equal(t('mode', 'type'), 'value-type'); assert.equal(t('type', 'adaptive_mode'), 'type-value'); assert.equal(t('value', 'type'), 'value-type');
-    assert.equal(t('arg0', 'arg1'), null, 'names that do not say which is which: never used');
-    assert.equal(t('mode', 'value'), null, 'two value-like names: never used');
-    assert.equal(t('mode', 'type', 'i_0'), null, 'the TV does not offer adaptive mode');
-    assert.equal(t('mode', 'type', 'i_1', 'i_1'), null, 'Intelligent is a choosable picture mode (2022+): the picture-mode way');
-    console.log('PASS SetAdaptiveMode is used only when its argument names are clear');
-
-    // --- the whole reset against the fake TV -----------------------------------------------------------------
-    let f = tv(), d = dock(f.execute), r = await d.pictureRefresh();
-    assert.deepEqual(f.calls(), ['seta 1', 'seta 0', 'setm 655360'], 'QN90A: Intelligent Mode on, off, then Filmmaker Mode');
-    assert.equal(r.ok, true); assert.equal(r.via, 'intelligent'); assert.equal(r.mid, 589824, 'the TV read Intelligent in between');
-    assert.deepEqual(r.adaptive, {before: 0, mid: 1, after: 0, on: 'i_0', off: 'i_0'});
-    assert.equal(f.mode(), 655360); assert.equal(f.adaptive(), 0, 'Intelligent Mode ends off');
-    const introspections = () => f.scripts.filter(s => /xml-interface introspect/.test(s)).length;
-    await d.pictureRefresh();
-    assert.equal(introspections(), 1, 'the arguments are read once per run of the service');
-
-    f = tv({args: ['type', 'mode'], order: 'type-value'}); r = await dock(f.execute).pictureRefresh();
-    assert.deepEqual(f.calls(), ['seta 1', 'seta 0', 'setm 655360'], 'type first: the value goes second');
-    assert.equal(r.ok, true); assert.equal(f.adaptive(), 0);
-
-    f = tv({args: ['arg0', 'arg1']}); r = await dock(f.execute).pictureRefresh();
-    assert.deepEqual(f.calls(), ['setm 589824', 'setm 65536', 'setm 655360'], 'unclear names: adaptive never touched, Dynamic in between');
-    assert.equal(r.ok, true); assert.equal(r.via, 'dynamic'); assert.match(r.intelligent, /not offered/);
-
-    f = tv({refuseAdaptive: true}); r = await dock(f.execute).pictureRefresh();
-    assert.deepEqual(f.calls(), ['seta 1', 'seta 0', 'setm 655360', 'setm 589824', 'setm 65536', 'setm 655360'], 'adaptive refused: the Dynamic way after it');
-    assert.equal(r.ok, true); assert.equal(r.via, 'dynamic'); assert.match(r.intelligent, /did not switch on/);
-    assert.equal(f.mode(), 655360);
-
-    f = tv({offered: [589824, 65536, 655360], refuse: []}); r = await dock(f.execute).pictureRefresh();
-    assert.deepEqual(f.calls(), ['setm 589824', 'setm 655360'], '2022+: Intelligent is a picture mode, SetAdaptiveMode is not used');
-    assert.equal(r.ok, true); assert.equal(r.via, 'intelligent');
-
-    f = tv({adaptive0: 2}); r = await dock(f.execute).pictureRefresh();
-    assert.ok(!f.calls().some(c => /^seta/.test(c)), 'adaptive mode not 0 before: never written');
-    assert.equal(f.adaptive(), 2, 'left as it was');
-    assert.equal(r.via, 'dynamic'); assert.match(r.intelligent, /not off before \(a0_2\)/);
+        // --- the whole reset against the fake TV -----------------------------------------------------------------
+    let f = tv(), r = await dock(f.execute).pictureRefresh();
+    assert.deepEqual(f.calls(), ['seten 1', 'seten 0'], 'QN90A: Intelligent Mode on and off, as the owner does it in Settings');
+    assert.equal(r.ok, true); assert.equal(r.way, 'aitech'); assert.equal(r.via, 'intelligent'); assert.equal(r.mid, 589824, 'the TV read Intelligent in between');
+    assert.deepEqual(r.aitech, {before: 'False', mid: 'True', after: 'False'});
+    assert.equal(f.mode(), 655360); assert.equal(f.aitech(), 'False', 'Intelligent Mode ends off');
+    assert.equal(r.set2, '-', 'already back on Filmmaker Mode: no picture mode written');
 
     f = tv({start: 65537}); r = await dock(f.execute).pictureRefresh();
-    assert.equal(f.mode(), 655360, 'from Standard it also ends on Filmmaker Mode'); assert.equal(r.before, 65537);
-    console.log('PASS Reset picture: Intelligent Mode via adaptive mode on the QN90A, Dynamic fallback, 2022+ picture mode, always ends on Filmmaker');
+    assert.deepEqual(f.calls(), ['seten 1', 'seten 0', 'setm 655360'], 'back on Standard after the switch: Filmmaker Mode is set');
+    assert.equal(r.ok, true); assert.equal(r.before, 65537); assert.equal(f.mode(), 655360, 'from Standard it also ends on Filmmaker Mode');
 
-    // --- the service side ------------------------------------------------------------------------------------
+    f = tv({aitech0: 'True'}); r = await dock(f.execute).pictureRefresh();
+    assert.equal(r.ok, true, 'Intelligent Mode already on: it is switched off and the picture ends on Filmmaker Mode');
+    assert.equal(f.aitech(), 'False'); assert.equal(f.mode(), 655360);
+
+    f = tv({stuck: true}); r = await dock(f.execute).pictureRefresh();
+    assert.deepEqual(f.calls(), ['seten 1', 'seten 0', 'seten 0'], 'a switch that stays on is written off once more');
+    assert.equal(r.ok, true); assert.equal(f.aitech(), 'False');
+
+    f = tv({aitech: 'deaf'}); r = await dock(f.execute).pictureRefresh();
+    assert.deepEqual(f.calls(), ['seten 1', 'seten 0', 'setm 589824', 'setm 65536', 'setm 655360'], 'the switch does not change the picture: the Dynamic way after it');
+    assert.equal(r.ok, true); assert.equal(r.way, 'picture-mode'); assert.equal(r.via, 'dynamic'); assert.match(r.intelligent, /did not switch on \(655360\)/);
+    assert.equal(r.aitechTry.way, 'aitech'); assert.equal(r.aitechTry.reached, false); assert.equal(f.aitech(), 'False', 'the switch ends off');
+    assert.equal(f.mode(), 655360);
+
+    f = tv({aitech: 'missing'}); r = await dock(f.execute).pictureRefresh();
+    assert.deepEqual(f.calls(), ['setm 589824', 'setm 65536', 'setm 655360'], 'no switch on this TV: nothing written to vconf, Dynamic in between');
+    assert.equal(r.ok, true); assert.match(r.intelligent, /no Intelligent Mode switch/); assert.equal(r.aitechTry.skipped, 'no_aitech_key');
+
+    f = tv({aitech: 'missing', offered: [589824, 65536, 655360], refuse: []}); r = await dock(f.execute).pictureRefresh();
+    assert.deepEqual(f.calls(), ['setm 589824', 'setm 655360'], '2022+: Intelligent is a picture mode');
+    assert.equal(r.ok, true); assert.equal(r.via, 'intelligent');
+    console.log('PASS Reset picture: Intelligent Mode switch on the QN90A, picture-mode and Dynamic fallback, always ends on Filmmaker');
+
+// --- the service side ------------------------------------------------------------------------------------
     {
         let release, calls = 0;
         const dd = dock(() => { calls++; return new Promise(res => { release = res; }); });
-        dd.adaptivePlanned = 'none';
         const first = dd.pictureRefresh(), second = await dd.pictureRefresh();
         assert.match(second.error, /already running/, 'never two at once');
-        release({exit_code: 0, stdout: 'before=655360 via=dynamic step=65536 mid=65536 filmmaker=655360 after=655360 set1=i_-1/i_0 set2=i_0\n'});
+        release({exit_code: 0, stdout: 'before=655360 via=intelligent step=589824 mid=589824 filmmaker=655360 after=655360 e0=False emid=True eafter=False set2=-\n'});
         assert.equal((await first).ok, true); assert.equal(calls, 1);
         assert.equal(dd.pictureRefreshLast.ok, true, 'the last result is kept');
         const s = dock(async () => ({exit_code: 0, stdout: ''}));
@@ -127,6 +117,6 @@ function tv(opts) {
     let probe = null;
     const pr = await dock(async cmd => { probe = decode(cmd); return {exit_code: 0, stdout: '== modes offered\n589824 i 2\n'}; }).pictureProbe();
     assert.equal(pr.ok, true); assert.match(pr.text, /589824 i 2/);
-    assert.ok(!/SetPictureMode|SetAdaptiveMode|vconftool set|\brm |pkgcmd|app_launcher|systemctl|kill/.test(probe), 'the probe changes nothing');
+    assert.ok(!/SetPictureMode|SetAiIllumination|vconftool set|\brm |pkgcmd|app_launcher|systemctl|kill/.test(probe), 'the probe changes nothing');
     console.log('PASS Reset picture service: one at a time, result in status, errors reported, option checked, probe read-only');
 })().catch(e => { console.log('FAIL ' + (e.stack || e)); process.exitCode = 1; });
