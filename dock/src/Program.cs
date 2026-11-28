@@ -634,22 +634,68 @@ namespace Launcher
             _bgOn = true;
         }
 
-        /// <summary>The id of the app filling the screen, from vconf; empty when none. Read through popen, off the entrance animation.</summary>
+        /// <summary>
+        /// Whether the screen behind the dock is the empty live-TV screen: no app in front, or Samsung's live-TV app on the TV tuner.
+        /// That app also shows the HDMI inputs (memory/system/source_type 13-16, the key the tuner and the input panel read): an HDMI
+        /// picture is never covered. An unreadable source counts as the tuner. Read through popen, after the dock is already on screen.
+        /// </summary>
         private static bool BackdropIsEmpty()
         {
             try
             {
-                string front = Shell.Read("vconftool get memory/appfw/current_fullscreen_appid");
-                if (string.IsNullOrEmpty(front)) return true;
-                int i = front.IndexOf("value = ", StringComparison.Ordinal);
-                string id = (i >= 0 ? front.Substring(i + 8) : front).Trim();
-                int sp = id.IndexOf(' ');
-                if (sp > 0) id = id.Substring(0, sp);
-                if (id.Length == 0 || id == "(null)") return true;
-                // The live-TV viewer with no signal is the black screen the background is for; nothing else is covered.
-                return id.StartsWith("org.tizen.tv-viewer", StringComparison.Ordinal);
+                string outp = Shell.Read("{ vconftool get memory/appfw/current_fullscreen_appid; vconftool get memory/system/source_type; }");
+                string id = null;
+                int source = -1;
+                foreach (string line in outp.Split('\n'))
+                {
+                    string v = VconfValue(line);
+                    if (v == null) continue;
+                    if (line.IndexOf("current_fullscreen_appid", StringComparison.Ordinal) >= 0) id = v;
+                    else if (line.IndexOf("source_type", StringComparison.Ordinal) >= 0 && !int.TryParse(v, out source)) source = -1;
+                }
+                if (string.IsNullOrEmpty(id) || id[0] == '(') return true;
+                if (!id.StartsWith("org.tizen.tv-viewer", StringComparison.Ordinal)) return false;
+                return source <= 0;   // 0: the TV tuner (black without a signal); -1: not readable
             }
             catch (Exception) { return false; }
+        }
+
+        /// <summary>The value of one vconftool line ("key, value = X (Type)"), or null when the line has none.</summary>
+        private static string VconfValue(string line)
+        {
+            int i = line.IndexOf("value = ", StringComparison.Ordinal);
+            if (i < 0) return null;
+            string v = line.Substring(i + 8).Trim();
+            int sp = v.IndexOf(' ');
+            return sp > 0 ? v.Substring(0, sp) : v;
+        }
+
+        // The app in front can change just after the dock opens: the Home guard closes Samsung's Home behind it (0.15 to 2.8 s after the
+        // press), an input switch lands. The fill is looked at again at 1, 2 and 3 s while the dock is still on screen, so it follows.
+        private static IntPtr _bgRecheckTimer;
+        private static int _bgRecheckLeft;
+        private static readonly Efl.TaskCb BgRecheckCb = OnBgRecheck;
+
+        private static void ScheduleBackgroundRecheck()
+        {
+            if (!_bgOn || _bgWin == IntPtr.Zero) return;
+            _bgRecheckLeft = 3;
+            if (_bgRecheckTimer == IntPtr.Zero) _bgRecheckTimer = Efl.ecore_timer_add(1.0, BgRecheckCb, IntPtr.Zero);
+        }
+
+        private static byte OnBgRecheck(IntPtr data)
+        {
+            try
+            {
+                if (_dockMapped)
+                {
+                    ShowBackground();
+                    if (--_bgRecheckLeft > 0) return 1;   // ECORE_CALLBACK_RENEW: again in 1 s
+                }
+            }
+            catch (Exception ex) { Log("background recheck: " + ex.Message); }
+            _bgRecheckTimer = IntPtr.Zero;
+            return 0;
         }
 
         /// <summary>Maps the background window when the dock opens over the empty live-TV screen, so the launcher is not over black.</summary>
@@ -769,6 +815,7 @@ namespace Launcher
             ResetIdle();
             AskForLists();   // after the dock is on its way in: an app installed since the lists were written
             ShowBackground();   // fill the empty live-TV screen behind the dock, when one is configured
+            ScheduleBackgroundRecheck();
         }
 
         // ------------------------------------------------------------------ lists written again by Vetro (an app installed or removed)
@@ -2366,6 +2413,14 @@ namespace Launcher
                             case Command.Pad: TogglePad(); break;
                             case Command.Rescan: if (_inputFds.Count > 0 || _homeCode > 0 || _learn) WatchNewNodes(); break;
                             case Command.Reload: ReloadLists(); break;
+                            // The service at a cold boot, when Samsung's Home came up before the launcher was ready: what a Home press
+                            // would do, except that an open dock stays open (no toggle): the dock comes up and the guard closes Samsung's Home.
+                            case Command.TakeOver:
+                                if (_homeLaunch != null) break;   // custom launcher mode draws nothing of ours
+                                ClosePad(); _perfWhy = "fifo-takeover";
+                                if (!DockActive) { ProbeBegin("fifo takeover"); ShowDock(); ProbeHandlerDone(); }
+                                ArmGuard();
+                                break;
                         }
                     }
                 }
@@ -2656,7 +2711,15 @@ namespace Launcher
         {
             if (e.Panel != null)
             {
-                if (e.Panel == "inputs") OpenInputs(); else if (e.Panel == "allapps") OpenAllApps(); else Log("unknown panel " + e.Panel);
+                if (e.Panel == "inputs") OpenInputs();
+                else if (e.Panel == "allapps") OpenAllApps();
+                else if (e.Panel == PictureRefresh.Panel)
+                {
+                    // Reset picture: the dock goes and the service switches Intelligent -> Filmmaker Mode over what is on screen.
+                    HideDock();
+                    Log("picture reset requested rc=" + Libc.system(PictureRefresh.Command(ShardLaunch.ServicePort)));
+                }
+                else Log("unknown panel " + e.Panel);
                 return;
             }
             if (HomeGuard.ShouldCancel(_guardApps, e.AppId)) CancelGuard();

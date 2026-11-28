@@ -241,6 +241,33 @@ function cleanStage(keep) {
     return removed;
 }
 
+// The agent's RSA pair (a new one for each run of the service, kept in memory) costs seconds of CPU on a TV that is still booting,
+// and prepare() used to make it right in the middle of the cold-boot launch. It is now started in the background (libuv's thread
+// pool) when the service starts, so it is made while the SDB handshake and the preflight wait on the TV (about 6 s at a cold boot).
+// prepare() takes it if it is ready and makes one itself otherwise, exactly as before; a pair is handed out once. Archive backend
+// only: the vddebugmenu backend prepares right at start, before a background pair could be ready.
+var pendingKeys = null;
+function startKeygen() {
+    if (pendingKeys || typeof crypto.generateKeyPair !== 'function') return;
+    var job = pendingKeys = { keys: null };
+    try {
+        crypto.generateKeyPair('rsa', {
+            modulusLength: 2048,
+            publicKeyEncoding: { type: 'spki', format: 'pem' },
+            privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+        }, function (err, publicPem, privatePem) {
+            if (!err && pendingKeys === job) job.keys = { publicPem: publicPem, privatePem: privatePem };
+            else if (pendingKeys === job) pendingKeys = null;   // failed: prepare() makes its own, the next start tries again
+        });
+    } catch (e) { pendingKeys = null; }
+}
+function takeReadyKeys() {
+    var job = pendingKeys;
+    if (!job || !job.keys) return null;
+    pendingKeys = null;
+    return job.keys;
+}
+
 function prepare(agentPort, runtime) {
     // crypto.generateKeyPairSync and KeyObject.export need Node 10.12+. Tizen 4
     // and 5.5 run Node 4.4, where the adapter must not touch the file system or
@@ -254,9 +281,16 @@ function prepare(agentPort, runtime) {
     var staging = ensureDir(STAGE + '/' + pkg);
     var onDemand = ensureDir(STAGE + '/on-demand');
 
-    var keys = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
-    var publicPem = keys.publicKey.export({ type: 'spki', format: 'pem' });
-    var privatePem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' });
+    // The pair made in the background at service start when it is ready (see startKeygen), otherwise one made here as before.
+    var publicPem, privatePem, ready = takeReadyKeys();
+    if (ready) {
+        publicPem = ready.publicPem;
+        privatePem = ready.privatePem;
+    } else {
+        var keys = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+        publicPem = keys.publicKey.export({ type: 'spki', format: 'pem' });
+        privatePem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' });
+    }
 
     var bundle = path.join(__dirname, '..', 'payload');
     if (runtime === '6.0') bundle = path.join(bundle, 'net6');
@@ -483,6 +517,7 @@ function startAgent(resetFallback) {
     state.rooting = { backend: ROOT_BACKEND, phase: 'preparing', failure: null };
     bootstrapLog('service-start', 'backend=' + ROOT_BACKEND + ' agentPort=' + VDDEBUG_AGENT_PORT);
     bootstrapStep('service', 'started', 'pid=' + process.pid + ' node=' + process.version);
+    if (ROOT_BACKEND !== 'vddebugmenu') startKeygen();
     agentServer = new RootAgentServer({
         port: ROOT_BACKEND === 'vddebugmenu' ? VDDEBUG_AGENT_PORT : 0,
         secret: secret,

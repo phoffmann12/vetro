@@ -91,8 +91,35 @@ curl -X POST http://<TV_IP>:8099/dock -H 'Content-Type: application/json' \
 Run the suites for what you touched before building:
 
 ```sh
-nix-shell -p nodejs --run 'node app/tests/run.cjs'       # the service/app
-nix-shell -p nodejs --run 'node rooting/tests/run.cjs'   # the root integration
+nix-shell -p nodejs --run 'node app/tests/run.cjs'                     # the service/app
+nix-shell -p nodejs --run 'node rooting/tests/run.cjs'                 # the root integration
+nix-shell -p dotnet-sdk_10 --run 'dotnet run --project dock/tests'     # the launcher's pure logic (Core/), on the desktop
 ```
 
-(Some tests shell out to `sed`, `openssl` or other tools; add them to the `nix-shell -p` list, as those tests need a normal `/usr/bin` which NixOS does not provide.)
+On NixOS **13 suites fail in the unchanged upstream tree too** (seen 2026-11-28 at 2ee0456): they run shell scripts with a hard‑coded `PATH=/usr/bin:/bin` (where NixOS has no `sed` or `head`), need `openssl`, or expect temporary paths a `nix-shell` moves. Adding tools to `nix-shell -p` does not help for the ones that set `PATH` themselves. To tell your failures from these, run the same files on the base commit in a worktree and compare:
+
+```sh
+git worktree add /tmp/vetro-base 2ee0456
+ln -s "$PWD/rooting/on-boot-probe/node_modules" /tmp/vetro-base/rooting/on-boot-probe/node_modules
+# run each tests/*.test.cjs in both trees and diff the FAIL lines; only the new ones are yours
+git worktree remove /tmp/vetro-base
+```
+
+The 13: `app/tests/` `diagnostic-firmware`, `dock-home-picture`, `hbbtv-link`, `home-cleanup`, `key-guides`, `leftovers`, `tvstore-onboot`, `youtube-flow`, `youtube-plugin`, `youtube-proxy`, `youtube-tile`, and `rooting/tests/` `injection`, `root-preflight-capture`.
+
+## Pill pictures
+
+The launcher's pills (`dock/res/icons/*.png`, 232×48) are drawn by `dock/tools/system_icons.py` in Helvetica Bold. Where Helvetica is missing, give a compatible font; TeX Gyre Heros Bold reproduces the shipped pills to the pixel:
+
+```sh
+cd dock/tools
+nix-shell -p "python3.withPackages(ps: [ps.pillow])" gyre-fonts --run '
+  export PILL_FONT=$(find /nix/store -maxdepth 6 -iname texgyreheros-bold.otf | head -1)
+  python3 -c "import system_icons as s; s.render(\"picture\", \"../res/icons/picture.png\")"'
+```
+
+## Checking what runs on the TV
+
+- `/dock` and `/status` show the fields a build adds (for example `background`, `pictureRefresh`), so a missing field means the old build still runs.
+- Rebuilding from the same tree gives the same package: compare `unzip -Z1` lists and file contents (signatures differ every time).
+- .NET keeps string literals in UTF‑16, so look for one in the launcher DLL with `grep -caP 't\x00a\x00k\x00e\x00...'`, not a plain `grep`.

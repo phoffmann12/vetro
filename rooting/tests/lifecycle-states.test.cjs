@@ -347,4 +347,22 @@ function settle() { return new Promise(r => setImmediate(r)); }
         console.log('PASS the 1722 archive preflight failure falls back to vddebugmenu once with the 3.1 payload');
     }
 
+    // --- the agent's key pair is made in the background at service start, and prepare() takes it once -------------------
+    {
+        const t = load();
+        t.provider.start();
+        assert.ok(t.context.pendingKeys, 'a pair is being made as soon as the service starts');
+        for (let i = 0; i < 200 && !(t.context.pendingKeys && t.context.pendingKeys.keys); i++) await new Promise(r => setTimeout(r, 25));
+        const ready = t.context.pendingKeys && t.context.pendingKeys.keys;
+        assert.ok(ready && /BEGIN PUBLIC KEY/.test(ready.publicPem) && /BEGIN PRIVATE KEY/.test(ready.privatePem), 'PEM pair from the thread pool');
+        const pem = () => Object.keys(t.files).filter(f => /\/public\.pem$/.test(f)).map(f => t.files[f])[0];
+        t.context.prepare(4321, '3.1');
+        assert.equal(pem(), ready.publicPem, 'prepare() uses the pair made in the background');
+        assert.equal(t.context.pendingKeys, null, 'and hands it out once');
+        t.context.prepare(4321, '3.1');
+        assert.notEqual(pem(), ready.publicPem, 'the next preparation makes a new pair itself');
+        t.provider.stop();
+        console.log('PASS the agent key pair is made in the background at start and used once by prepare()');
+    }
+
 })().catch(e => { console.error(e); process.exit(1); });

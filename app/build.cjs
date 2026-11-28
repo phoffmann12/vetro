@@ -9,7 +9,8 @@ function nativeResources(part) {
     (function walk(dir, rel) {
         fs.readdirSync(dir).sort().forEach(name => {
             const full = path.join(dir, name), next = rel ? rel + '/' + name : name;
-            if (fs.statSync(full).isDirectory()) walk(full, next); else if (/\.(png|tsv|jpe?g)$/.test(name)) found.push(next);
+            // The launcher background's offline images (fork) are the only photos: jpg is packaged from res/backgrounds/ alone.
+            if (fs.statSync(full).isDirectory()) walk(full, next); else if (/\.(png|tsv)$/.test(name) || /^backgrounds\/[^/]+\.jpe?g$/.test(next)) found.push(next);
         });
     })(root, '');
     // A tuner picture that is byte for byte the launcher's (the osd 123's pill_bg, pill_rim, pill_cap) is shipped once, in native/dock/res,

@@ -33,6 +33,14 @@ SYSTEM = {
     "tvstore": ("TV-Store", "sys:A2STVStore.Store", "com.samsung.tv.store", (196, 204, 220)),
 }
 
+# Pills that run an action instead of opening a place. Not in SYSTEM: tsv_rows() writes those out as default lists, while Vetro
+# adds an action pill to the row only when it is switched on (dock-catalog.js). Fork addition (2026-11-28).
+#   picture: "Reset picture" switches the picture mode to Intelligent (Adaptive Picture) and back to Filmmaker Mode, which clears
+#            the stripes a QN90A shows after a long run without a cold boot (dock state pictureRefresh, the service does the switch).
+ACTIONS = {
+    "picture": ("Reset picture", "panel:picture-refresh", None, (196, 204, 220)),
+}
+
 
 def _tile(accent):
     big = SIZE * SS
@@ -138,9 +146,22 @@ def _glyph_bag(d, c, acc):
     _line(d, [(46, 62), (46, 46)] + _arc(64, 46, 18, 180, 360) + [(82, 62)], c, 9)
 
 
+def _glyph_refresh(d, c, acc):
+    # "reset picture": a circular arrow, about 290 degrees of a circle with the head at its end, in the back arrow's line
+    cx, cy, r, a0, a1 = 64, 64, 36, -40, 250
+    _line(d, _arc(cx, cy, r, a0, a1, 24), c, 9)
+    tip = (cx + r * math.cos(math.radians(a1)), cy + r * math.sin(math.radians(a1)))
+    tx, ty = -math.sin(math.radians(a1)), math.cos(math.radians(a1))      # direction of travel at the end (clockwise)
+    for turn in (40, -40):
+        bx, by = -tx, -ty
+        k, q = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+        _line(d, [tip, (tip[0] + 20 * (bx * k - by * q), tip[1] + 20 * (bx * q + by * k))], c, 9)
+
+
 # The line glyphs above stay as a fallback; the shipped look uses Phosphor bold so all three share one hand.
-GLYPH_HEIGHT = {"settings": 23, "samsunghome": 16, "allapps": 19, "store": 21, "tvstore": 21}
-GLYPHS = {"settings": _phosphor("gear-six-bold", 62), "samsunghome": _glyph_back, "allapps": _glyph_grid, "store": _glyph_bag, "tvstore": _glyph_bag}
+GLYPH_HEIGHT = {"settings": 23, "samsunghome": 16, "allapps": 19, "store": 21, "tvstore": 21, "picture": 20}
+GLYPHS = {"settings": _phosphor("gear-six-bold", 62), "samsunghome": _glyph_back, "allapps": _glyph_grid, "store": _glyph_bag, "tvstore": _glyph_bag,
+          "picture": _glyph_refresh}
 
 
 # The inputs panel: slug -> (label, Samsung SourceType, accent). TV is 0, HDMI 1-4 are 13-16.
@@ -258,6 +279,8 @@ def _pill(w, h):
 
 
 def _pill_font(size):
+    if os.environ.get("PILL_FONT"):
+        return ImageFont.truetype(os.environ["PILL_FONT"], size)
     for path, index in (("/System/Library/Fonts/Helvetica.ttc", 1), ("/System/Library/Fonts/SFNS.ttf", 0),
                         ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0)):
         if os.path.isfile(path):
@@ -270,7 +293,7 @@ def _pill_font(size):
 
 def render(slug, path):
     """A pinned system entry: an oval pill with the glyph and the name inside, drawn at its final size."""
-    label = SYSTEM[slug][0]
+    label = (SYSTEM.get(slug) or ACTIONS[slug])[0]
     tile = _pill(PILL_W, PILL_H)
     layer = Image.new("RGBA", (SIZE * SS, SIZE * SS), (0, 0, 0, 0))
     extra = GLYPHS[slug](ImageDraw.Draw(layer), (255, 255, 255, 255), None)
@@ -342,7 +365,7 @@ def render_live(slug, path):
 def render_all(icons_dir):
     for slug in LIVE:
         render_live(slug, os.path.join(icons_dir, slug + ".png"))
-    for slug in SYSTEM:
+    for slug in list(SYSTEM) + list(ACTIONS):
         render(slug, os.path.join(icons_dir, slug + ".png"))
     for slug in INPUTS:
         render_input(slug, os.path.join(icons_dir, slug + ".png"))

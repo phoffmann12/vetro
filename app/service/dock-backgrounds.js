@@ -13,7 +13,13 @@ var MAX_BYTES = 8 * 1024 * 1024;                  // a sane cap per image
 
 var lastAt = 0, inFlight = false;
 
-function ensureDir() { try { fs.mkdirSync(DIR, {recursive: true}); return true; } catch (e) { return false; } }
+// One level at a time (no {recursive}: the service must still load and run on Node 4, Tizen 4 and 5.5).
+function ensureDir() {
+    try {
+        [path.dirname(DIR), DIR].forEach(function (d) { try { fs.mkdirSync(d); } catch (e) { if (e.code !== 'EEXIST') throw e; } });
+        return true;
+    } catch (e) { return false; }
+}
 
 // GET following a couple of redirects (picsum 302s to its CDN). cb(err) or cb(null, buffer).
 function get(url, redirects, cb) {

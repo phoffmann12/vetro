@@ -244,7 +244,7 @@ Dock.prototype.readState = function () {
     try {
         var s = this.readStateFile();
         return {enabled: s && s.enabled === true, since: typeof s.since === 'number' ? s.since : null, fixTizenTube: s && s.fixTizenTube === true,
-            noMotion: s && s.noMotion === true, volumePill: s && s.volumePill === true, volumeEdge: s && VOLUME_EDGES.indexOf(s.volumeEdge) >= 0 ? s.volumeEdge : 'left', numberPad: s && s.numberPad === true, taskManager: stateCards(s).indexOf('tasks') >= 0, cards: stateCards(s), closeIdleHome: s && typeof s.closeIdleHome === 'boolean' ? s.closeIdleHome : true, row: cleanRow(s && s.row), autorunWas: s && s.autorunWas === 1 ? 1 : null, background: cleanBackground(s && s.background),
+            noMotion: s && s.noMotion === true, volumePill: s && s.volumePill === true, volumeEdge: s && VOLUME_EDGES.indexOf(s.volumeEdge) >= 0 ? s.volumeEdge : 'left', numberPad: s && s.numberPad === true, taskManager: stateCards(s).indexOf('tasks') >= 0, cards: stateCards(s), closeIdleHome: s && typeof s.closeIdleHome === 'boolean' ? s.closeIdleHome : true, row: cleanRow(s && s.row), autorunWas: s && s.autorunWas === 1 ? 1 : null, background: cleanBackground(s && s.background), pictureRefresh: s && s.pictureRefresh === true,
             customApp: s && typeof s.customApp === 'string' && APP_ID_RE.test(s.customApp) ? s.customApp : null,
             customSince: s && typeof s.customSince === 'number' ? s.customSince : null,
             customHomeDisabled: s && s.customHomeDisabled === true,
@@ -264,7 +264,7 @@ Dock.prototype.readState = function () {
             // The store pill of All apps: TV-Store when it is installed (the default), or Samsung's store.
             appStore: s && s.appStore === 'samsung' ? 'samsung' : 'tvstore'};
     } catch (e) { return {enabled: false, since: null, fixTizenTube: false, noMotion: false, volumePill: false, volumeEdge: 'left', numberPad: false, taskManager: false, cards: [], closeIdleHome: true, shownCards: null, row: null, autorunWas: null, customApp: null, customSince: null, customHomeDisabled: false,
-        showHomeSources: this.legacy('home'), useSourceImages: this.legacy('images'), connectedSourcesOnly: false, hideTvSource: false, appStore: 'tvstore', background: null}; }
+        showHomeSources: this.legacy('home'), useSourceImages: this.legacy('images'), connectedSourcesOnly: false, hideTvSource: false, appStore: 'tvstore', background: null, pictureRefresh: false}; }
 };
 
 // Source-option migration must never overwrite an unreadable or malformed existing state.
@@ -457,7 +457,7 @@ Dock.prototype.bootSettled = function () {
 Dock.prototype.statusNow = function () {
     var self = this, state = this.readState();
     var base = {installed: this.installed(), enabled: state.enabled, since: state.since, busy: this.busy,
-        error: this.lastError, failures: this.failures, homePictureClears: this.homePictureClears || 0, homePictureAgoSeconds: this.homePictureAt ? Math.round((this.now() - this.homePictureAt) / 1000) : null, apps: this.lastCatalog, fixTizenTube: state.fixTizenTube, noMotion: state.noMotion, volumePill: state.volumePill, volumeEdge: state.volumeEdge, numberPad: state.numberPad, taskManager: state.taskManager, cards: this.cardsEffective(state), cardChoices: this.cardChoices(), cardShards: this.cardShards(), cardsPaused: this.cardsPaused(state), maxCards: MAX_CARDS, closeIdleHome: state.closeIdleHome, idleHomeClears: this.idleHomeClears || 0, rowCustomised: !!state.row, showHomeSources: state.showHomeSources, useSourceImages: state.useSourceImages, connectedSourcesOnly: state.connectedSourcesOnly, hideTvSource: state.hideTvSource, appStore: state.appStore, autorunSwitchedOff: state.autorunWas === 1, background: state.background,
+        error: this.lastError, failures: this.failures, homePictureClears: this.homePictureClears || 0, homePictureAgoSeconds: this.homePictureAt ? Math.round((this.now() - this.homePictureAt) / 1000) : null, apps: this.lastCatalog, fixTizenTube: state.fixTizenTube, noMotion: state.noMotion, volumePill: state.volumePill, volumeEdge: state.volumeEdge, numberPad: state.numberPad, taskManager: state.taskManager, cards: this.cardsEffective(state), cardChoices: this.cardChoices(), cardShards: this.cardShards(), cardsPaused: this.cardsPaused(state), maxCards: MAX_CARDS, closeIdleHome: state.closeIdleHome, idleHomeClears: this.idleHomeClears || 0, rowCustomised: !!state.row, showHomeSources: state.showHomeSources, useSourceImages: state.useSourceImages, connectedSourcesOnly: state.connectedSourcesOnly, hideTvSource: state.hideTvSource, appStore: state.appStore, autorunSwitchedOff: state.autorunWas === 1, background: state.background, pictureRefresh: state.pictureRefresh, pictureRefreshLast: this.pictureRefreshLast || null,
         mode: state.customApp ? 'custom' : state.enabled ? 'vetro' : 'off', customApp: state.customApp, customSince: state.customSince,
         customHomeDisabled: state.customHomeDisabled,
         entries: this.entries(), inputs: this.inputEntries(), lastShardLaunch: this.lastShardLaunch, bootTimeline: this.timeline,
@@ -574,7 +574,7 @@ Dock.prototype.writeCatalog = function () {
 // launcher that left the store choice out would put TV-Store back on a TV where the user chose Samsung's store).
 Dock.prototype.catalogOptions = function (state, row) {
     return {fixTizenTube: state.fixTizenTube, showHomeSources: state.showHomeSources, useSourceImages: state.useSourceImages, connectedSourcesOnly: state.connectedSourcesOnly, hideTvSource: state.hideTvSource,
-        intercepted: this.shards ? this.shards.intercepted() : {}, row: row === undefined ? state.row : row, appStore: state.appStore};
+        intercepted: this.shards ? this.shards.intercepted() : {}, row: row === undefined ? state.row : row, appStore: state.appStore, pictureRefresh: state.pictureRefresh === true};
 };
 // Writes the three lists the launcher reads. Returns true when one of them is not what was there before.
 Dock.prototype.saveLists = function (c) {
@@ -992,6 +992,195 @@ Dock.prototype.inputListPath = function () {
 };
 Dock.prototype.inputEntries = function () {
     try { return parseTsv(fs.readFileSync(this.inputListPath(), 'utf8')); } catch (e) { return []; }
+};
+
+// ---- "Reset picture" (fork addition, 2026-11-28) -------------------------------------------------------------------------------
+// After a long run without a cold boot a QN90A shows stripes that only go when the picture mode is switched to Intelligent and back.
+// Read on that TV: Intelligent is avocd's 589824 (Vetro's "Adaptive Picture", 589825 for HDR), Filmmaker Mode 655360 (655361 HDR).
+// The switch changes a dozen processing values (Motion Plus, LED Clear Motion, Clean View, contrast enhancer, colour space...) and the
+// way back puts every Filmmaker value back exactly as it was, so the reset loses nothing. The mode always ends on Filmmaker Mode (the
+// owner's choice), whatever it was before. Each variant is taken when the TV offers it now (CheckPictureModeByMode), the SDR one
+// otherwise. One root command; it holds the agent for about PICTURE_DWELL_S + 2 s.
+// Seen on the QN90A (2026-11-28): SetPictureMode refuses 589824 (answer -1; the code's "Adaptive Picture ... dimmed on 2021"): on 2021
+// firmware Intelligent is the aitech provider's Intelligent Mode switch, not an avocd mode. Until that switch is wired, a refused
+// Intelligent falls back to Dynamic as the step in between (it changes the processing too), and the result says which way it went.
+// GetPictureMode answers two numbers ("ii 655360 0"): the first one is the mode.
+var PICTURE_INTELLIGENT = [589824, 589825], PICTURE_DYNAMIC = [65536, 393224], PICTURE_FILMMAKER = [655360, 655361], PICTURE_DWELL_S = 3;
+function pictureRefreshScript() {
+    return [
+        'A="busctl --system --timeout=3 call org.tizen.tv.avoc /org/tizen/tv/avoc org.tizen.tv.avoc.AvOutputControl"',
+        'mode() { $A GetPictureMode i 1 2>/dev/null | sed -n "s/^[a-z]* \\(-*[0-9][0-9]*\\).*/\\1/p" | head -n 1; }',
+        'setm() { $A SetPictureMode ii $1 1 2>&1 | head -n 1 | tr " " "_"; }',
+        'pick() { for m in "$@"; do case "$($A CheckPictureModeByMode i $m 2>/dev/null)" in "i 1"*) echo $m; return 0;; esac; done; echo "$1"; }',
+        'i=$(pick ' + PICTURE_INTELLIGENT.join(' ') + '); d=$(pick ' + PICTURE_DYNAMIC.join(' ') + '); f=$(pick ' + PICTURE_FILMMAKER.join(' ') + ')',
+        'before=$(mode); via=intelligent; step=$i',
+        'r1=$(setm $i)',
+        '[ "$r1" = "i_0" ] || { via=dynamic; step=$d; r1="$r1/$(setm $d)"; }',
+        'sleep ' + PICTURE_DWELL_S,
+        'mid=$(mode)',
+        'r2=$(setm $f); sleep 1; after=$(mode)',
+        '[ "$after" = "$f" ] || { r2="$r2/$(setm $f)"; sleep 1; after=$(mode); }',
+        'echo "before=$before via=$via step=$step mid=$mid filmmaker=$f after=$after set1=$r1 set2=$r2"'
+    ].join('\n');
+}
+// 2021 firmware: Intelligent is avocd's adaptive mode (CheckAdaptiveMode / GetAdaptiveMode / SetAdaptiveMode, found with pictureProbe
+// on the QN90A, 2026-11-28), not a picture mode. Before the first write the service reads SetAdaptiveMode's argument names from the
+// introspection and uses it only when they say which argument is the value and which the type; otherwise it never touches it.
+// The way: adaptive on (1) -> PICTURE_DWELL_S -> adaptive off (0) -> Filmmaker Mode, each read back. Intelligent counts as reached
+// when the TV then reads the Intelligent picture mode (589824); if not, adaptive is switched off again and the Dynamic way
+// above runs instead. Adaptive always ends off, so the picture always ends on Filmmaker Mode.
+var AVOC_XML = 'busctl --system --xml-interface introspect org.tizen.tv.avoc /org/tizen/tv/avoc org.tizen.tv.avoc.AvOutputControl';
+function adaptiveReadScript() {
+    return [
+        'A="busctl --system --timeout=3 call org.tizen.tv.avoc /org/tizen/tv/avoc org.tizen.tv.avoc.AvOutputControl"',
+        AVOC_XML + ' 2>/dev/null | grep -A6 -E "name=.(Set|Get)AdaptiveMode" | head -n 20',
+        'echo "check=$($A CheckAdaptiveMode 2>&1 | head -n 1 | tr " " "_")"',
+        'echo "pm=$($A CheckPictureModeByMode i ' + PICTURE_INTELLIGENT[0] + ' 2>&1 | head -n 1 | tr " " "_")"'
+    ].join('\n');
+}
+// The in (or out) argument names of one method, in order, from introspection XML.
+function methodArgs(xml, method, direction) {
+    var m = new RegExp('<method name="' + method + '">([\\s\\S]*?)(?:</method>|$)').exec(String(xml || ''));
+    if (!m) return null;
+    var out = [], re = /<arg\b([^>]*)\/?>/g, a;
+    while ((a = re.exec(m[1]))) {
+        var name = /name="([^"]*)"/.exec(a[1]), dir = /direction="([^"]*)"/.exec(a[1]);
+        if ((dir ? dir[1] : 'in') === direction) out.push(name ? name[1] : '');
+    }
+    return out;
+}
+// How to call SetAdaptiveMode: 'value-type', 'type-value', or null when the names do not say it (or the TV does not offer it).
+function adaptivePlan(text) {
+    var check = /check=([^\s]*)/.exec(String(text || '')), pm = /pm=([^\s]*)/.exec(String(text || ''));
+    if (pm && pm[1] === 'i_1') return null;   // Intelligent is a picture mode the TV offers (2022+): the picture-mode way does it
+    if (!check || check[1] !== 'i_1') return null;
+    var args = methodArgs(text, 'SetAdaptiveMode', 'in');
+    if (!args || args.length !== 2) return null;
+    var isType = function (n) { return /^type$|_type$|^type_/i.test(n); };
+    var isValue = function (n) { return /mode|value|enable|onoff|^on$|status|adaptive/i.test(n) && !isType(n); };
+    if (isValue(args[0]) && isType(args[1])) return 'value-type';
+    if (isType(args[0]) && isValue(args[1])) return 'type-value';
+    return null;
+}
+function adaptiveRefreshScript(plan) {
+    var set = plan === 'type-value' ? '1 $1' : '$1 1';
+    return [
+        'A="busctl --system --timeout=3 call org.tizen.tv.avoc /org/tizen/tv/avoc org.tizen.tv.avoc.AvOutputControl"',
+        'num() { sed -n "s/^[a-z]* \\(-*[0-9][0-9]*\\).*/\\1/p" | head -n 1; }',
+        'mode() { $A GetPictureMode i 1 2>/dev/null | num; }',
+        'amode() { $A GetAdaptiveMode i 1 2>/dev/null | num; }',
+        'setm() { $A SetPictureMode ii $1 1 2>&1 | head -n 1 | tr " " "_"; }',
+        'seta() { $A SetAdaptiveMode ii ' + set + ' 2>&1 | head -n 1 | tr " " "_"; }',
+        'pick() { for m in "$@"; do case "$($A CheckPictureModeByMode i $m 2>/dev/null)" in "i 1"*) echo $m; return 0;; esac; done; echo "$1"; }',
+        'f=$(pick ' + PICTURE_FILMMAKER.join(' ') + ')',
+        'before=$(mode); a0=$(amode)',
+        // only from the state seen on the TV (adaptive 0, Intelligent off): no value of unknown meaning is ever written
+        '[ "$a0" = 0 ] || { echo "before=$before via=intelligent skip=a0_$a0"; exit 0; }',
+        'r1=$(seta 1)',
+        'sleep ' + PICTURE_DWELL_S,
+        'mid=$(mode); amid=$(amode)',
+        'r0=$(seta 0); r2=$(setm $f); sleep 1; after=$(mode); aafter=$(amode)',
+        '[ "$after" = "$f" ] || { r2="$r2/$(setm $f)"; sleep 1; after=$(mode); }',
+        '[ "${aafter:-0}" = 0 ] || { r0="$r0/$(seta 0)"; sleep 1; aafter=$(amode); after=$(mode); }',
+        'echo "before=$before via=intelligent step=' + PICTURE_INTELLIGENT[0] + ' mid=$mid filmmaker=$f after=$after a0=$a0 amid=$amid aafter=$aafter set1=$r1 set0=$r0 set2=$r2"'
+    ].join('\n');
+}
+function parseRefresh(r, now) {
+    var out = String(r && r.stdout || ''), v = {};
+    (out.trim().split('\n').pop() || '').split(' ').forEach(function (kv) { var m = /^([a-z0-9]+)=(.*)$/.exec(kv); if (m) v[m[1]] = m[2]; });
+    var num = function (k) { return /^-?\d+$/.test(v[k] || '') ? +v[k] : null; };
+    var res = {via: v.via || null, before: num('before'), step: num('step'), mid: num('mid'), filmmaker: num('filmmaker'), after: num('after'),
+        set1: v.set1 || null, set2: v.set2 || null, at: now};
+    if (v.skip) { res.ok = false; res.reached = false; res.skipped = v.skip; return res; }
+    if (v.via === 'intelligent' && v.amid !== undefined) {
+        res.adaptive = {before: num('a0'), mid: num('amid'), after: num('aafter'), on: v.set1 || null, off: v.set0 || null};
+        var reached = res.mid === res.step;   // the TV reads the Intelligent picture mode, as it did when the owner switched by hand
+        res.ok = reached && res.after !== null && res.after === res.filmmaker && res.adaptive.after === 0;
+        res.reached = reached;
+        if (!res.ok) res.error = r && r.timed_out ? 'The TV did not answer in time' : !reached ? 'Intelligent Mode did not switch on'
+            : res.adaptive.after !== 0 ? 'Intelligent Mode did not switch off' : 'The TV did not end on Filmmaker Mode';
+        return res;
+    }
+    res.ok = res.after !== null && res.after === res.filmmaker && res.mid !== null && res.mid === res.step;
+    if (!res.ok) res.error = r && r.timed_out ? 'The TV did not answer in time'
+        : res.mid === null || res.after === null ? 'The picture mode could not be read back'
+        : res.mid !== res.step ? 'The TV did not switch to the step mode (' + res.via + ')' : 'The TV did not end on Filmmaker Mode';
+    return res;
+}
+// Runs the reset. Resolves {ok, via, before, step, mid, filmmaker, after, set1, set2, adaptive?, at}: ok when the TV went through the
+// step (Intelligent, or Dynamic when Intelligent cannot be used) and reads Filmmaker Mode at the end. Never two at once.
+Dock.prototype.pictureRefresh = function () {
+    var self = this;
+    if (this.pictureBusy) return Promise.resolve({ok: false, error: 'A picture reset is already running'});
+    this.pictureBusy = true;
+    function dynamicWay(note) {
+        return self.execute(wrap(pictureRefreshScript()), 30000).then(function (r) {
+            var res = parseRefresh(r, self.now());
+            if (note) res.intelligent = note;
+            return res;
+        });
+    }
+    // The plan is read once per run of the service (one introspection): 'value-type', 'type-value' or 'none'.
+    var planned = this.adaptivePlanned ? Promise.resolve(this.adaptivePlanned)
+        : this.execute(wrap(adaptiveReadScript()), 10000).then(function (r) { return (self.adaptivePlanned = adaptivePlan(r && r.stdout) || 'none'); },
+            function () { return 'none'; });
+    return planned.then(function (plan) {
+        if (plan === 'none') return dynamicWay('not offered as adaptive mode on this TV');
+        return self.execute(wrap(adaptiveRefreshScript(plan)), 30000).then(function (r) {
+            var res = parseRefresh(r, self.now());
+            if (res.ok || res.reached) return res;   // reached but not cleanly back: reported as it is, not hidden behind a second switch
+            return dynamicWay(res.skipped ? 'adaptive mode was not off before (' + res.skipped + '), left alone' : 'adaptive mode did not switch on (' + (res.adaptive && res.adaptive.on) + ')');
+        });
+    }).then(function (res) {
+        self.pictureRefreshLast = res;
+        return res;
+    }).catch(function (e) {
+        self.pictureRefreshLast = {ok: false, error: e.message, at: self.now()};
+        return self.pictureRefreshLast;
+    }).then(function (res) { self.pictureBusy = false; return res; });
+};
+// Read-only look at how this TV handles picture modes and Intelligent Mode, to wire the real Intelligent switch: avocd's picture
+// methods and their arguments, which modes it offers now, the D-Bus names and service files around aitech / Intelligent Mode,
+// the identifiers in the aitech menu provider, and a few vconf trees. Fixed commands only, every part cut short; nothing is changed.
+function pictureProbeScript() {
+    var AV = 'org.tizen.tv.avoc /org/tizen/tv/avoc org.tizen.tv.avoc.AvOutputControl';
+    var NAMES = 'grep -iE "aitech|eden|intellig|adaptive|aisound"';
+    return [
+        'A="busctl --system --timeout=3 call ' + AV + '"',
+        'echo "== avoc picture methods"; busctl --system introspect ' + AV + ' 2>/dev/null | grep -iE "picture|adaptive|intellig|eden|aimode" | head -n 60',
+        'echo "== avoc xml (picture mode)"; busctl --system --xml-interface introspect ' + AV + ' 2>/dev/null | grep -A6 -E "name=.(Set|Get|Check)PictureMode" | head -n 60',
+        'echo "== modes offered"; for m in ' + PICTURE_INTELLIGENT.concat(PICTURE_DYNAMIC, PICTURE_FILMMAKER, [65537]).join(' ') + '; do echo "$m $($A CheckPictureModeByMode i $m 2>&1 | head -n 1)"; done',
+        'echo "get i 1: $($A GetPictureMode i 1 2>&1 | head -n 1)"; echo "get i 0: $($A GetPictureMode i 0 2>&1 | head -n 1)"',
+        'echo "== system bus"; busctl --system list --no-pager 2>/dev/null | ' + NAMES + ' | head -n 30',
+        'echo "== user bus"; DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/5001/dbus/user_bus_socket busctl --user list --no-pager 2>/dev/null | ' + NAMES + ' | head -n 30',
+        'echo "== dbus service files"; for f in $(grep -liE "aitech|eden|intellig" /usr/share/dbus-1/system-services/* /usr/share/dbus-1/services/* 2>/dev/null | head -n 10); do echo "-- $f"; grep -E "^(Name|Exec|User|SystemdService)=" "$f"; done',
+        'for n in $(busctl --system list --no-pager 2>/dev/null | awk \'{print $1}\' | grep -iE "aitech|eden|intellig" | head -n 4); do echo "== tree $n"; for p in $(busctl --system tree --list "$n" 2>/dev/null | head -n 6); do echo "-- $p"; busctl --system introspect "$n" "$p" 2>/dev/null | grep -E " method | property " | head -n 50; done; done',
+        'echo "== aitech files"; find /usr/lib /usr/lib64 /usr/apps /opt/usr/apps /usr/bin /usr/share/menu -maxdepth 4 -iname "*aitech*" 2>/dev/null | head -n 30',
+        'echo "== provider strings"; for f in $(find /usr/lib /usr/lib64 /usr/apps /opt/usr/apps -maxdepth 5 -iname "*aitech*" \\( -name "*.so*" -o -name "*.dll" \\) 2>/dev/null | head -n 4); do echo "-- $f"; grep -aoE "org\\.tizen\\.[A-Za-z0-9_.]{3,80}|com\\.samsung\\.[A-Za-z0-9_.]{3,80}|/org/[A-Za-z0-9_/]{3,80}|[A-Za-z]{0,30}(Intelligent|Adaptive|Eden)[A-Za-z]{0,40}|(db|memory|file)/[A-Za-z0-9_/.-]{3,80}" "$f" 2>/dev/null | sort -u | head -n 100; done',
+        'echo "== vconf"; for k in db/aitech memory/aitech db/menu/aitech db/eden memory/eden db/menu/picture/intelligent; do vconftool get -r "$k" 2>/dev/null | head -n 25; done',
+        'true'
+    ].join('\n');
+}
+Dock.prototype.pictureProbe = function () {
+    return this.execute(wrap(pictureProbeScript()), 60000).then(function (r) {
+        return {ok: !!r && !r.timed_out, text: String(r && r.stdout || '').slice(0, 120000)};
+    });
+};
+// The "Reset picture" pill at the end of the launcher's row (after All apps and Samsung Home). A list option: the lists are written
+// again (and a running launcher started again) as for the source options.
+Dock.prototype.setPictureRefresh = function (on) {
+    var self = this;
+    if (typeof on !== 'boolean') return Promise.reject(new Error('Invalid value'));
+    if (this.busy) return Promise.reject(new Error('Another launcher change is in progress'));
+    var before = this.readState();
+    if (before.pictureRefresh === on) return this.status();
+    try { this.patchState({pictureRefresh: on}); } catch (e) { return Promise.reject(e); }
+    this.busy = true; this.lastError = null;
+    function rebuild() { return before.enabled ? self.launch() : self.writeCatalog(); }
+    return Promise.resolve().then(rebuild).then(function () { return self.status(); }).catch(function (error) {
+        try { self.patchState({pictureRefresh: before.pictureRefresh}); } catch (e) { /* the error below says what went wrong */ }
+        return Promise.resolve().then(rebuild).catch(function () {}).then(function () { throw error; });
+    }).finally(function () { self.busy = false; });
 };
 
 // Like Fix TizenTube, source switches save a boolean and rebuild the launcher list.
@@ -1423,17 +1612,52 @@ Dock.prototype.closeHomeOnce = function (samsungHome) {
 // Samsung's Home comes up over it): the TV powered on into Live TV or the last input, and Live TV sat in Samsung's "Now playing".
 // So Vetro opens its own launcher once, as soon as it runs after the boot, while tv-viewer is still the app in front (the user has
 // chosen nothing yet). Only the run of the service that came up with the TV, only in the first minutes, only in the Vetro launcher
-// mode, never on 2021 firmware (there the same setting only shows the last input, as before).
+// mode.
+//
+// Fork changes (2026-11-28):
+//  - 2021 firmware (no get_root_app) powers on into the last input. There the launcher now opens too, but only when that input is the
+//    TV tuner (memory/system/source_type 0: Live TV, black without a signal), never over an HDMI picture (a console stays as it was).
+//  - Samsung's Home in front (it came up before the launcher was ready: a Home press in the first minute, or the firmware) is taken
+//    over on any firmware: the launcher's `takeover` word opens the dock as a Home press would and its guard closes Samsung's Home.
+//  - The dock opens its pipe only after its warm-up, so a launcher that is not reading yet is tried again (every second, a few times,
+//    then on the next supervision round) instead of the power-on show being given up after one look. The waiting is done here, not in
+//    the root shell, so the agent is never held.
+//  - supervise() calls it right after it started the launcher, not one supervision round (10 s) later.
 var POWER_ON_WINDOW_S = 420;
+var POWER_ON_TRIES = 8;
+// Prints shown / takeover (the dock was told), skip (something the user chose is in front: leave it) or wait (nothing in front yet,
+// the screen saver is up, or the dock is not reading yet).
+function powerOnScript() {
+    return [
+        'r=0; [ -e /usr/bin/get_root_app ] && r=1',
+        'case "$(vconftool get memory/window_system/screensaver_on_off 2>/dev/null)" in *"value = True"*|*"value = TRUE"*|*"value = 1 "*) echo wait; exit 0;; esac',
+        'f=$(vconftool get memory/appfw/current_fullscreen_appid 2>/dev/null | sed -n "s/.*value = \\([^ (]*\\).*/\\1/p")',
+        's=$(vconftool get memory/system/source_type 2>/dev/null | sed -n "s/.*value = \\(-*[0-9][0-9]*\\).*/\\1/p")',
+        'case "$f" in',
+        '  org.tizen.tv-viewer) if [ "$r" = 1 ] || [ "${s:-0}" = 0 ]; then w=show; else echo skip; exit 0; fi;;',
+        '  ' + HOME_APP + '|com.samsung.tv.home.*) w=takeover;;',
+        '  "") echo wait; exit 0;;',
+        '  *) echo skip; exit 0;;',
+        'esac',
+        'p=$(cat ' + PID_FILE + ' 2>/dev/null)',
+        'if [ -n "$p" ] && [ -d /proc/$p ] && [ -p ' + FIFO + ' ]; then ( exec 3<>' + FIFO + ' && echo "$w" >&3 ) && { if [ "$w" = show ]; then echo shown; else echo takeover; fi; exit 0; }; fi',
+        'echo wait'
+    ].join('\n');
+}
 Dock.prototype.showAtPowerOn = function (state) {
-    if (this.powerOnShown || !state || state.customApp || state.enabled !== true || this.serviceStart >= BOOT_WINDOW_S || this.uptime() > POWER_ON_WINDOW_S) return Promise.resolve();
-    this.powerOnShown = true;
-    var line = '[ -e /usr/bin/get_root_app ] || exit 0; ' +
-        'case "$(vconftool get memory/window_system/screensaver_on_off 2>/dev/null)" in *"value = True"*|*"value = TRUE"*|*"value = 1 "*) exit 0;; esac; ' +
-        'case "$(vconftool get memory/appfw/current_fullscreen_appid 2>/dev/null)" in *"value = org.tizen.tv-viewer ("*) ;; *) exit 0;; esac; ' +
-        'p=$(cat ' + PID_FILE + ' 2>/dev/null); if [ -n "$p" ] && [ -d /proc/$p ] && [ -p ' + FIFO + ' ]; then ( exec 3<>' + FIFO + ' && echo show >&3 ) && echo shown; fi; true';
-    var self = this;
-    return this.execute(wrap(line), 6000).then(function (r) { if (r && /shown/.test(r.stdout || '')) self.mark('shownAtPowerOn'); }).catch(function () {});
+    if (this.powerOnShown || this.powerOnBusy || !state || state.customApp || state.enabled !== true || this.serviceStart >= BOOT_WINDOW_S || this.uptime() > POWER_ON_WINDOW_S) return Promise.resolve();
+    var self = this, tries = 0;
+    this.powerOnBusy = true;
+    function attempt() {
+        return self.execute(wrap(powerOnScript()), 6000).then(function (r) {
+            var out = String(r && r.stdout || '').trim().split('\n').pop();
+            if (out === 'wait') return ++tries < POWER_ON_TRIES ? self.sleep(1000).then(attempt) : null;
+            self.powerOnShown = true;   // shown, taken over, skipped, or an answer this build does not know: once per boot
+            if (out === 'shown' || out === 'takeover') self.mark('shownAtPowerOn');
+            if (out === 'takeover') self.mark('takeover', true);   // Samsung's Home was in front and was closed (in /dock bootTimeline)
+        });
+    }
+    return attempt().catch(function () {}).then(function () { self.powerOnBusy = false; });
 };
 
 // Called every few seconds by the service, and at once when the root agent connects. Starts the
@@ -1482,8 +1706,9 @@ Dock.prototype.supervise = function (agentConnected) {
             self.relisted = true; self.refreshPending = false;
             return self.launch(false).then(function () { self.failures = 0; self.superviseFailed = false; self.lastError = null; self.up(); return 'started'; });
         }
-        if (p.running) { self.failures = 0; if (self.superviseFailed) { self.superviseFailed = false; self.lastError = null; } self.up(); self.refreshCatalogLater(); return self.closeHomeOnce(p.samsungHome).then(function () { return self.maintainIdleHome(state); }).then(function () { return self.showAtPowerOn(state); }).then(function () { return 'running'; }); }
-        return self.launch(true).then(function () { self.failures = 0; self.superviseFailed = false; self.lastError = null; self.up(); self.refreshCatalogLater(); return 'started'; });
+        if (p.running) { self.failures = 0; if (self.superviseFailed) { self.superviseFailed = false; self.lastError = null; } self.up(); self.refreshCatalogLater(); return self.closeHomeOnce(p.samsungHome).then(function () { return self.maintainIdleHome(state); }).then(function () { self.showAtPowerOn(state); return 'running'; }); }
+        // Right after a start the power-on show is tried at once (it waits for the dock's pipe itself), not one round later.
+        return self.launch(true).then(function () { self.failures = 0; self.superviseFailed = false; self.lastError = null; self.up(); self.refreshCatalogLater(); self.showAtPowerOn(state); return 'started'; });
     }).then(function (result) {
         return custom ? self.checkCustomApp(state.customApp).then(function (gone) { return gone || result; }) : result;
     }).catch(function (e) {
@@ -1524,5 +1749,5 @@ Dock.prototype.checkCustomApp = function (appId) {
     }, function () { return null; });
 };
 
-module.exports = {HOME_PICTURE_SCRIPT: HOME_PICTURE_SCRIPT, HOME_ON_SCREEN_AWK: HOME_ON_SCREEN_AWK, idleHomeScript: idleHomeScript, parseAudio: parseAudio, rowAfter: rowAfter, cleanRow: cleanRow, Dock: Dock, runningCheck: runningCheck, parseCheck: parseCheck, STATE_FILE: STATE_FILE, APPS_FILE: APPS_FILE, CUSTOM_APPS_FILE: CUSTOM_APPS_FILE,
+module.exports = {adaptivePlan: adaptivePlan, methodArgs: methodArgs, HOME_PICTURE_SCRIPT: HOME_PICTURE_SCRIPT, HOME_ON_SCREEN_AWK: HOME_ON_SCREEN_AWK, idleHomeScript: idleHomeScript, parseAudio: parseAudio, rowAfter: rowAfter, cleanRow: cleanRow, Dock: Dock, runningCheck: runningCheck, parseCheck: parseCheck, STATE_FILE: STATE_FILE, APPS_FILE: APPS_FILE, CUSTOM_APPS_FILE: CUSTOM_APPS_FILE,
     customCandidate: customCandidate, customAppCheck: customAppCheck, hexLabel: hexLabel, LOG_FILE: LOG_FILE, shardCardText: shardCardText, cleanCards: cleanCards};

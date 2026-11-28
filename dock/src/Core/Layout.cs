@@ -44,6 +44,12 @@ namespace Launcher.Core
         public const int PillItemW = 232;
         public const int PillItemH = 48;
         public const int PillItemGap = 8;
+        /// <summary>
+        /// Pills per column: two fit the bar's height. From three pills on (fork, 2026-11-28: the Reset picture pill) they stand in columns
+        /// of two, side by side, PillColGap apart; a column that is not full is centred on the icon row. One or two pills: as before.
+        /// </summary>
+        public const int PillRows = 2;
+        public const int PillColGap = 16;
         /// <summary>Reach of the capsule glow around a focused pill (same spread as the icons' glow).</summary>
         public const int PillGlowPad = 32;
         /// <summary>Smallest space kept between the label and the clock; with less, the clock is not drawn.</summary>
@@ -134,7 +140,7 @@ namespace Launcher.Core
             AppCount = GroupStart < 0 ? count : GroupStart;
             PinnedCount = count - AppCount;
             AppsW = AppCount * Icon + (AppCount - 1) * Gap;
-            PinnedW = PinnedCount == 0 ? 0 : PillItemW;      // the pills are stacked in one column
+            PinnedW = PinnedCount == 0 ? 0 : PinnedCols * PillItemW + (PinnedCols - 1) * PillColGap;   // columns of PillRows pills
             int fixedW = PinnedCount == 0 ? 0 : GroupGap + PinnedW;
             ContentW = AppsW + fixedW;
             int maxPill = Math.Min(MaxPillW, screenW - 2 * Margin - 2 * ScreenSideGap);
@@ -165,7 +171,7 @@ namespace Launcher.Core
         /// </summary>
         public float ItemCenter(int i, float scroll)
         {
-            if (GroupStart >= 0 && i >= GroupStart) return ViewportW + GroupGap + PillItemW / 2f;
+            if (GroupStart >= 0 && i >= GroupStart) return ViewportW + GroupGap + PinnedCol(i) * (PillItemW + PillColGap) + PillItemW / 2f;
             return CenterOf(i) - scroll;
         }
 
@@ -246,11 +252,27 @@ namespace Launcher.Core
             weightSecond = second == first ? 0f : p - first;
         }
 
-        /// <summary>Window-relative y of the top of pinned item <paramref name="i"/>: the pills are stacked and the stack is centred on the icon row.</summary>
+        /// <summary>Window-relative y of the top of pinned item <paramref name="i"/>: each column of pills is stacked and centred on the icon row.</summary>
         public int PillTop(int i)
         {
-            int stackH = PinnedCount * PillItemH + (PinnedCount - 1) * PillItemGap;
-            return RowCenterY - stackH / 2 + (i - GroupStart) * (PillItemH + PillItemGap);
+            int rows = RowsInCol(PinnedCol(i));
+            int stackH = rows * PillItemH + (rows - 1) * PillItemGap;
+            return RowCenterY - stackH / 2 + PinnedRow(i) * (PillItemH + PillItemGap);
+        }
+
+        /// <summary>Columns of pills (0 without pills).</summary>
+        public int PinnedCols { get { return PinnedCount <= 0 ? 0 : (PinnedCount + PillRows - 1) / PillRows; } }
+        /// <summary>Column and row of pinned item <paramref name="i"/> (filled column by column, top to bottom).</summary>
+        public int PinnedCol(int i) { return (i - GroupStart) / PillRows; }
+        public int PinnedRow(int i) { return (i - GroupStart) % PillRows; }
+        /// <summary>Pills in column <paramref name="col"/>.</summary>
+        public int RowsInCol(int col) { return Math.Max(0, Math.Min(PillRows, PinnedCount - col * PillRows)); }
+        /// <summary>The pill at <paramref name="col"/>, its row clamped into that column; -1 when there is no such column.</summary>
+        public int PinnedAt(int col, int row)
+        {
+            if (GroupStart < 0 || col < 0 || col >= PinnedCols) return -1;
+            int n = RowsInCol(col);
+            return GroupStart + col * PillRows + Math.Max(0, Math.Min(row, n - 1));
         }
 
         /// <summary>True for the pinned system entries after the divider (the oval pills).</summary>

@@ -77,6 +77,56 @@ namespace Launcher.Tests
                 T.Eq(r.Entries[0].FallbackAppId, null, "no fallback is null");
             });
 
+            T.Run("Reset picture pill: parsed as a panel, asks the service on its port", () =>
+            {
+                var r = Catalog.Parse("picture\tReset picture\tpanel:picture-refresh\n");
+                T.Eq(r.Problems.Length, 0, "no problems");
+                T.Eq(r.Entries.Length, 1, "one entry");
+                T.Eq(r.Entries[0].Panel, PictureRefresh.Panel, "the panel is the Reset picture action");
+                string c = PictureRefresh.Command(8099);
+                T.True(c.Contains("http://127.0.0.1:8099/plugins/launcher/api/picture-refresh"), "posts to the launcher plugin's route");
+                T.True(c.TrimEnd().EndsWith("&"), "in the background: the dock never waits");
+                T.True(PictureRefresh.Command(9000).Contains(":9000/"), "the port the package was built for");
+                T.True(PictureRefresh.Command(80).Contains(":8099/"), "an unusable port falls back to 8099");
+            });
+
+            T.Run("pills: two stack in one column as before, a third starts a centred second column", () =>
+            {
+                var two = new DockLayout(9, 1920, 1080, 0, false, 7);      // 7 apps, All apps, Samsung Home
+                var three = new DockLayout(10, 1920, 1080, 0, false, 7);   // ... and Reset picture
+                T.Eq(two.PinnedW, DockLayout.PillItemW, "two pills: one column, exactly as before");
+                T.Eq(two.PillTop(8) - two.PillTop(7), DockLayout.PillItemH + DockLayout.PillItemGap, "two pills: stacked");
+                T.Eq(three.PinnedW, 2 * DockLayout.PillItemW + DockLayout.PillColGap, "three pills: two columns");
+                T.Eq(three.PillTop(7), two.PillTop(7), "the first column stands where it stood");
+                T.Eq(three.PillTop(8), two.PillTop(8), "both of its pills");
+                Box b0 = three.IconBox(7, 0f, 0f, 0), b1 = three.IconBox(8, 0f, 0f, 0), b2 = three.IconBox(9, 0f, 0f, 0);
+                T.Eq(b1.X, b0.X, "Samsung Home under All apps");
+                T.Eq(b2.X - b0.X, DockLayout.PillItemW + DockLayout.PillColGap, "Reset picture in the column to the right");
+                T.Eq(b2.Y + b2.H / 2, three.RowCenterY, "a lone pill is centred on the icon row");
+                T.True(b2.X + b2.W <= three.Left + three.PillW - DockLayout.PadX, "inside the bar");
+                T.True(b0.Y >= three.Top && b1.Y + b1.H <= three.Top + three.PillH, "the column fits the bar's height");
+
+                var c = new Controller(three) { PanelEnabled = true, TasksEnabled = true };
+                c.Show();
+                int idx;
+                c.SetFocus(8); c.Key("Right", out idx); T.Eq(c.FocusTarget, 9, "Right from Samsung Home: Reset picture");
+                c.Key("Left", out idx); T.Eq(c.FocusTarget, 7, "Left from Reset picture: the column before, top row");
+                c.Key("Right", out idx); T.Eq(c.FocusTarget, 9, "Right from All apps: Reset picture");
+                T.Eq(c.Key("Right", out idx), KeyAction.None, "nothing right of the last column");
+                T.Eq(c.Key("Up", out idx), KeyAction.OpenPanel, "Up on a top pill opens the inputs page");
+                T.Eq(c.Key("Down", out idx), KeyAction.OpenTasks, "Down on the lone pill opens the Control center");
+                c.SetFocus(7); T.Eq(c.Key("Down", out idx), KeyAction.Moved, "Down in the first column"); T.Eq(c.FocusTarget, 8, "to Samsung Home");
+                T.Eq(c.Key("Down", out idx), KeyAction.OpenTasks, "Down from the bottom pill opens the Control center");
+                c.Key("Up", out idx); T.Eq(c.FocusTarget, 7, "Up climbs the column");
+                c.Key("Left", out idx); T.Eq(c.FocusTarget, 6, "Left from the first column: the last app");
+                c.Key("Right", out idx); T.Eq(c.FocusTarget, 7, "Right from the last app: the first pill");
+
+                var c2 = new Controller(two) { PanelEnabled = true, TasksEnabled = true };
+                c2.Show();
+                c2.SetFocus(8); T.Eq(c2.Key("Right", out idx), KeyAction.None, "two pills: Right does nothing, as before");
+                c2.Key("Up", out idx); T.Eq(c2.FocusTarget, 7, "two pills: Up climbs, as before");
+            });
+
             T.Run("catalog skips bad lines without failing", () =>
             {
                 var r = Catalog.Parse("ok\tOk\ta.b\nBAD SLUG\tx\ta.b\nshort\tx\nbadid\tX\t../etc/passwd\ndup\tD\ta.b\ndup\tD2\ta.c\nlong\t\ta.b\n");
@@ -705,6 +755,7 @@ namespace Launcher.Tests
                 var b = new CommandBuffer(); var bytes = Encoding.ASCII.GetBytes("pad\n"); T.Eq(b.Feed(bytes, bytes.Length)[0], Command.Pad, "pad command");
                 var rb = Encoding.ASCII.GetBytes("rescan\n"); T.Eq(new CommandBuffer().Feed(rb, rb.Length)[0], Command.Rescan, "rescan command (the remote bridge made a new forwarding node)");
                 var rl = Encoding.ASCII.GetBytes("reload\n"); T.Eq(new CommandBuffer().Feed(rl, rl.Length)[0], Command.Reload, "reload command (Vetro wrote the app lists again)");
+                var tk = Encoding.ASCII.GetBytes("takeover\n"); T.Eq(new CommandBuffer().Feed(tk, tk.Length)[0], Command.TakeOver, "takeover command (Samsung's Home came up before the launcher at a cold boot)");
                 // ListWatch: ask Vetro for the lists only when the package database is newer than them, once per change of the database.
                 var t0 = new DateTime(2026, 11, 18, 10, 0, 0, DateTimeKind.Utc);
                 T.True(!ListWatch.ShouldAsk(t0, t0.AddSeconds(5), DateTime.MinValue, 1e9), "lists newer than the database: nothing to ask");

@@ -9,7 +9,8 @@ Off by default: without it nothing changes.
 ## What it does
 
 - **Its own window.** The background is a separate full‑screen window, one layer below the launcher's, with `focus_skip` set so it never takes a remote key. The launcher's glass bar is drawn on top of it.
-- **Only over the black screen.** When the launcher opens, it reads `memory/appfw/current_fullscreen_appid`. The background is shown only when the app in front is the live‑TV viewer (or none); over any other app it stays hidden. The check runs after the bar is already on screen, so it never slows the launcher coming up.
+- **Only over the black screen.** When the launcher opens, it reads `memory/appfw/current_fullscreen_appid` and `memory/system/source_type`. The background is shown only when nothing is in front, or the live‑TV viewer is on the **TV tuner** (`source_type` 0, or unreadable). The same app also shows the HDMI inputs (13–16): an HDMI picture is never covered, and over any other app the background stays hidden. The check runs after the bar is already on screen, so it never slows the launcher coming up.
+- **It follows the screen.** The check is repeated 1, 2 and 3 s after the launcher opens, while it is still on screen: when the launcher's Home guard closes Samsung's Home behind the dock (a Home press, or the power‑on takeover), the background comes up as soon as the live‑TV screen is underneath.
 - **It goes with the bar.** When the launcher closes, the background hides too, so the live‑TV screen (or whatever is behind) comes back unchanged.
 - **Custom launcher mode draws none of this**, like the rest of the dock.
 

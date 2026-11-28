@@ -193,10 +193,18 @@ namespace Launcher.Core
             switch (key)
             {
                 case "Left":
-                    // The pills are one column: Left leaves it for the last app.
+                    // The pills stand in columns of two: Left goes to the column before (the nearest row), and from the first column
+                    // to the last app.
+                    if (_layout.IsPinned(FocusTarget) && _layout.PinnedCol(FocusTarget) > 0)
+                        return MoveTo(_layout.PinnedAt(_layout.PinnedCol(FocusTarget) - 1, _layout.PinnedRow(FocusTarget)));
                     return MoveTo(_layout.IsPinned(FocusTarget) ? _layout.GroupStart - 1 : FocusTarget - 1);
                 case "Right":
-                    return _layout.IsPinned(FocusTarget) ? KeyAction.None : MoveTo(FocusTarget + 1);
+                    if (_layout.IsPinned(FocusTarget))
+                    {
+                        int next = _layout.PinnedAt(_layout.PinnedCol(FocusTarget) + 1, _layout.PinnedRow(FocusTarget));
+                        return next < 0 ? KeyAction.None : MoveTo(next);
+                    }
+                    return MoveTo(FocusTarget + 1);
                 case "Home":
                     return MoveTo(0);
                 case "End":
@@ -207,11 +215,12 @@ namespace Launcher.Core
                     launchIndex = FocusTarget;
                     return KeyAction.Launch;
                 case "Up":
-                    // Inside the column of pills Up climbs it; from the top one (or an app) it opens the inputs page.
-                    if (_layout.IsPinned(FocusTarget) && FocusTarget > _layout.GroupStart) return MoveTo(FocusTarget - 1);
+                    // Inside a column of pills Up climbs it; from a top one (or an app) it opens the inputs page.
+                    if (_layout.IsPinned(FocusTarget) && _layout.PinnedRow(FocusTarget) > 0) return MoveTo(FocusTarget - 1);
                     return Kind == PageKind.Apps && PanelEnabled ? KeyAction.OpenPanel : KeyAction.None;
                 case "Down":
-                    if (_layout.IsPinned(FocusTarget) && FocusTarget < _layout.Count - 1) return MoveTo(FocusTarget + 1);
+                    if (_layout.IsPinned(FocusTarget) && _layout.PinnedRow(FocusTarget) < _layout.RowsInCol(_layout.PinnedCol(FocusTarget)) - 1)
+                        return MoveTo(FocusTarget + 1);
                     if (Kind == PageKind.Panel) return KeyAction.Back;
                     return TasksEnabled ? KeyAction.OpenTasks : KeyAction.None;
                 case "Escape":

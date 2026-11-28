@@ -129,7 +129,10 @@ var SAMSUNG_STORE_ROW = 'store\tApp store\tsys:com.samsung.tv.store';
 var TV_STORE = 'A2STVStore.Store';
 var TV_STORE_ROW = 'tvstore\tTV-Store\tsys:' + TV_STORE + '\tcom.samsung.tv.store';
 var APP_STORES = ['tvstore', 'samsung'];
-var RESERVED_SLUGS = ['source', 'settings', 'allapps', 'samsunghome', 'store', 'tvstore'];
+// Fork addition (2026-11-28): the Reset picture pill (Intelligent and back to Filmmaker Mode, done by the service), after the two
+// pills above when the dock state has pictureRefresh on. An older launcher shows it but does nothing on OK (an unknown panel).
+var PICTURE_ROW = 'picture\tReset picture\tpanel:picture-refresh';
+var RESERVED_SLUGS = ['source', 'settings', 'allapps', 'samsunghome', 'store', 'tvstore', 'picture'];
 // A row key: what the user's own order and hidden list refer to (app:<id>, live:<TVPLUS|RF>, source:<type>).
 var ROW_KEY = /^(?:app:[A-Za-z0-9_.-]{1,120}|live:[A-Z]{1,12}|source:\d{1,5})$/;
 var VETRO_APP = /^vetrotvapp(\.|$)/;
@@ -267,6 +270,7 @@ function youtubeIcon(parsed) {
 
 function build(parsed, options) {
     options = options || {};
+    var reserve = SYSTEM_ROWS.length + (options.pictureRefresh === true ? 1 : 0);   // the pills that close the row
     var entries = [], skipped = [], slugs = {}, inputs = sourceEntries(parsed, options), seenPorts = {}, inputSlugs = {};
     // An input's tile in the row is drawn with the launcher's own picture of that slug (res/icons/in-hdmi2.png): an app whose name
     // happens to slug the same way gets another one, so the input never loses its picture.
@@ -295,7 +299,7 @@ function build(parsed, options) {
     function uninstalled(reg) { return parsed.installedCount >= MIN_PACKAGES && !parsed.installed[reg.appId]; }
     var offApps = parsed.disabled || {};   // apps disabled on the TV: no tile (a caller that built `parsed` by hand may not have the list)
     parsed.order.forEach(function (item) {
-        if (entries.length >= MAX_ENTRIES - SYSTEM_ROWS.length) { skipped.push({item: item, reason: 'The dock holds ' + MAX_ENTRIES + ' entries'}); return; }
+        if (entries.length >= MAX_ENTRIES - reserve) { skipped.push({item: item, reason: 'The dock holds ' + MAX_ENTRIES + ' entries'}); return; }
         var kind = item.slice(0, item.indexOf('@')), ident = item.slice(item.indexOf('@') + 1);
         if (kind === 's/source.layer.hdmi') {
             if (options.showHomeSources !== true) return;
@@ -350,7 +354,7 @@ function build(parsed, options) {
             .filter(function (x) { return !(standIn && YOUTUBE_ICON_RE.test(x.reg.title.trim()) && !TIZENTUBE.test(x.reg.appId)); })
             .sort(function (a, b) { return a.reg.title.localeCompare(b.reg.title); })
             .forEach(function (x) {
-                if (entries.length >= MAX_ENTRIES - SYSTEM_ROWS.length) { skipped.push({item: x.reg.appId, reason: 'The dock holds ' + MAX_ENTRIES + ' entries'}); return; }
+                if (entries.length >= MAX_ENTRIES - reserve) { skipped.push({item: x.reg.appId, reason: 'The dock holds ' + MAX_ENTRIES + ' entries'}); return; }
                 present[x.reg.appId] = true;
                 add(slugify(x.reg.title), cleanLabel(x.reg.title, x.reg.appId), x.reg.appId, parsed.icons[x.id] || parsed.packageIcons[x.reg.appId]);
             });
@@ -389,11 +393,11 @@ function build(parsed, options) {
         // exact: the row is the order and nothing else (the launcher sent it whole); every other tile of Samsung's row is taken out.
         if (row.exact) entries.forEach(function (e) { if ((row.order || []).indexOf(e.key) < 0) hidden[e.key] = true; });
         (Array.isArray(row.order) ? row.order : []).forEach(function (k) {
-            if (pool[k] && !hidden[k] && !used[k] && out.length < MAX_ENTRIES - SYSTEM_ROWS.length) { used[k] = true; out.push(pool[k]); }
+            if (pool[k] && !hidden[k] && !used[k] && out.length < MAX_ENTRIES - reserve) { used[k] = true; out.push(pool[k]); }
         });
         entries.forEach(function (e) {
             if (used[e.key] || hidden[e.key]) return;
-            if (out.length >= MAX_ENTRIES - SYSTEM_ROWS.length) { skipped.push({item: e.slug, reason: 'The dock holds ' + MAX_ENTRIES + ' entries'}); return; }
+            if (out.length >= MAX_ENTRIES - reserve) { skipped.push({item: e.slug, reason: 'The dock holds ' + MAX_ENTRIES + ' entries'}); return; }
             used[e.key] = true; out.push(e);
         });
         entries = out;
@@ -410,7 +414,7 @@ function build(parsed, options) {
     // Only a package list that came back whole says TV-Store is there; without it the pill stays Samsung's store.
     var tvStore = !!(parsed.installed && parsed.installed[TV_STORE]) && !offApps[TV_STORE];
     return {entries: entries, allApps: allApps, samsungKeys: samsungKeys, inputs: inputs, connectedSourcesOnly: options.connectedSourcesOnly === true, hideTvSource: options.hideTvSource === true, skipped: skipped, homeApp: parsed.homeApp || null,
-        tvStoreInstalled: tvStore, appStore: tvStore && options.appStore !== 'samsung' ? 'tvstore' : 'samsung'};
+        tvStoreInstalled: tvStore, appStore: tvStore && options.appStore !== 'samsung' ? 'tvstore' : 'samsung', pictureRefresh: options.pictureRefresh === true};
 }
 
 // Seventh column: "shard" when a plugin has taken the tile over. An older dock ignores the column and starts the app itself.
@@ -440,7 +444,7 @@ function tsv(built) {
         // The CoBA home launcher first, Samsung's older home app as the fallback the dock already knows.
         return built.homeApp ? row.replace('sys:com.samsung.tv.csfs', 'sys:' + built.homeApp + '\tcom.samsung.tv.csfs') : row;
     });
-    return lines.concat(system).join('\n') + '\n';
+    return lines.concat(system).concat(built.pictureRefresh ? [PICTURE_ROW] : []).join('\n') + '\n';
 }
 
 // The registry can point at an icon that is no longer there (TV Plus does). One more read-only

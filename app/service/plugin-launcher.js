@@ -104,6 +104,9 @@ function definition(dock, options) {
                 if (p.action === 'volumePill') return dock.setVolumePill(p.on);
                 if (p.action === 'volumeEdge') return dock.setVolumeEdge(p.edge);
                 if (p.action === 'background') return dock.setBackground(p.value);
+                if (p.action === 'pictureRefresh') return dock.pictureRefresh();               // Reset picture now (Intelligent, then Filmmaker Mode)
+                if (p.action === 'pictureRefreshTile') return dock.setPictureRefresh(p.on);    // the Reset picture pill in the launcher row
+                if (p.action === 'pictureProbe') return dock.pictureProbe();                    // read-only: how this TV handles picture modes and Intelligent Mode
                 if (p.action === 'numberPad') return dock.setNumberPad(p.on);
                 if (p.action === 'cards') return dock.setCards(p.cards);
                 if (p.action === 'resetRow') return dock.resetRow();
@@ -149,6 +152,16 @@ function definition(dock, options) {
                     // and starts the app afterwards: a plugin may need a minute to get ready, and the launcher must not wait or start it too.
                     // When the root agent is disconnected (boot, standby wake, channel drop), refuse with 503 so the launcher immediately
                     // falls back to app_launcher -s instead of leaving a dead tile behind a 202.
+                    // The launcher's Reset picture pill: answered at once, the switch runs here through the root agent (dock.pictureRefresh).
+                    if (sub === 'picture-refresh' && req.method === 'POST') {
+                        if (typeof vetro.agentConnected === 'function' && !vetro.agentConnected()) {
+                            vetro.json(res, { ok: false, error: 'Root agent is not connected' }, 503);
+                            return true;
+                        }
+                        vetro.json(res, { ok: true }, 202);
+                        dock.pictureRefresh();   // never rejects; its result is in status().pictureRefreshLast
+                        return true;
+                    }
                     if (sub === 'open' && req.method === 'POST') {
                         var slug = slugOf(req.url);
                         if (!dock.shardEntry(slug)) { vetro.json(res, { ok: false, error: 'No plugin tile with that name' }, 404); return true; }
