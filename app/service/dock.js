@@ -23,6 +23,8 @@ var os = require('os');
 var path = require('path');
 var catalog = require('./dock-catalog.js');
 var atomicFile = require('./atomic-file.js');
+var tvState = require('./tv-state.js');
+var weather = require('./dock-weather.js');
 // Regular expressions compiled once at module load, not on every call.
 var QUOTE_RE = /'/g;
 var AUTORUN_VALUE_RE = /value = (\d+)/;
@@ -244,7 +246,7 @@ Dock.prototype.readState = function () {
     try {
         var s = this.readStateFile();
         return {enabled: s && s.enabled === true, since: typeof s.since === 'number' ? s.since : null, fixTizenTube: s && s.fixTizenTube === true,
-            noMotion: s && s.noMotion === true, volumePill: s && s.volumePill === true, volumeEdge: s && VOLUME_EDGES.indexOf(s.volumeEdge) >= 0 ? s.volumeEdge : 'left', numberPad: s && s.numberPad === true, taskManager: stateCards(s).indexOf('tasks') >= 0, cards: stateCards(s), closeIdleHome: s && typeof s.closeIdleHome === 'boolean' ? s.closeIdleHome : true, row: cleanRow(s && s.row), autorunWas: s && s.autorunWas === 1 ? 1 : null, background: cleanBackground(s && s.background), pictureRefresh: s && s.pictureRefresh === true,
+            noMotion: s && s.noMotion === true, volumePill: s && s.volumePill === true, volumeEdge: s && VOLUME_EDGES.indexOf(s.volumeEdge) >= 0 ? s.volumeEdge : 'left', numberPad: s && s.numberPad === true, taskManager: stateCards(s).indexOf('tasks') >= 0, cards: stateCards(s), closeIdleHome: s && typeof s.closeIdleHome === 'boolean' ? s.closeIdleHome : true, row: cleanRow(s && s.row), autorunWas: s && s.autorunWas === 1 ? 1 : null, background: cleanBackground(s && s.background), pictureRefresh: s && s.pictureRefresh === true, pictureAutoHours: cleanAutoHours(s && s.pictureAutoHours), clock: s && s.clock === true, weather: weather.cleanPlace(s && s.weather),
             customApp: s && typeof s.customApp === 'string' && APP_ID_RE.test(s.customApp) ? s.customApp : null,
             customSince: s && typeof s.customSince === 'number' ? s.customSince : null,
             customHomeDisabled: s && s.customHomeDisabled === true,
@@ -264,7 +266,7 @@ Dock.prototype.readState = function () {
             // The store pill of All apps: TV-Store when it is installed (the default), or Samsung's store.
             appStore: s && s.appStore === 'samsung' ? 'samsung' : 'tvstore'};
     } catch (e) { return {enabled: false, since: null, fixTizenTube: false, noMotion: false, volumePill: false, volumeEdge: 'left', numberPad: false, taskManager: false, cards: [], closeIdleHome: true, shownCards: null, row: null, autorunWas: null, customApp: null, customSince: null, customHomeDisabled: false,
-        showHomeSources: this.legacy('home'), useSourceImages: this.legacy('images'), connectedSourcesOnly: false, hideTvSource: false, appStore: 'tvstore', background: null, pictureRefresh: false}; }
+        showHomeSources: this.legacy('home'), useSourceImages: this.legacy('images'), connectedSourcesOnly: false, hideTvSource: false, appStore: 'tvstore', background: null, pictureRefresh: false, pictureAutoHours: 0, clock: false, weather: null}; }
 };
 
 // Source-option migration must never overwrite an unreadable or malformed existing state.
@@ -457,7 +459,7 @@ Dock.prototype.bootSettled = function () {
 Dock.prototype.statusNow = function () {
     var self = this, state = this.readState();
     var base = {installed: this.installed(), enabled: state.enabled, since: state.since, busy: this.busy,
-        error: this.lastError, failures: this.failures, homePictureClears: this.homePictureClears || 0, homePictureAgoSeconds: this.homePictureAt ? Math.round((this.now() - this.homePictureAt) / 1000) : null, apps: this.lastCatalog, fixTizenTube: state.fixTizenTube, noMotion: state.noMotion, volumePill: state.volumePill, volumeEdge: state.volumeEdge, numberPad: state.numberPad, taskManager: state.taskManager, cards: this.cardsEffective(state), cardChoices: this.cardChoices(), cardShards: this.cardShards(), cardsPaused: this.cardsPaused(state), maxCards: MAX_CARDS, closeIdleHome: state.closeIdleHome, idleHomeClears: this.idleHomeClears || 0, rowCustomised: !!state.row, showHomeSources: state.showHomeSources, useSourceImages: state.useSourceImages, connectedSourcesOnly: state.connectedSourcesOnly, hideTvSource: state.hideTvSource, appStore: state.appStore, autorunSwitchedOff: state.autorunWas === 1, background: state.background, pictureRefresh: state.pictureRefresh, pictureRefreshLast: this.pictureRefreshLast || null,
+        error: this.lastError, failures: this.failures, homePictureClears: this.homePictureClears || 0, homePictureAgoSeconds: this.homePictureAt ? Math.round((this.now() - this.homePictureAt) / 1000) : null, apps: this.lastCatalog, fixTizenTube: state.fixTizenTube, noMotion: state.noMotion, volumePill: state.volumePill, volumeEdge: state.volumeEdge, numberPad: state.numberPad, taskManager: state.taskManager, cards: this.cardsEffective(state), cardChoices: this.cardChoices(), cardShards: this.cardShards(), cardsPaused: this.cardsPaused(state), maxCards: MAX_CARDS, closeIdleHome: state.closeIdleHome, idleHomeClears: this.idleHomeClears || 0, rowCustomised: !!state.row, showHomeSources: state.showHomeSources, useSourceImages: state.useSourceImages, connectedSourcesOnly: state.connectedSourcesOnly, hideTvSource: state.hideTvSource, appStore: state.appStore, autorunSwitchedOff: state.autorunWas === 1, background: state.background, pictureRefresh: state.pictureRefresh, pictureRefreshLast: this.pictureRefreshLast || null, pictureAutoHours: state.pictureAutoHours, pictureAutoLast: this.pictureAutoLast || null, clock: state.clock, weather: state.weather, weatherLast: weather.last(),
         mode: state.customApp ? 'custom' : state.enabled ? 'vetro' : 'off', customApp: state.customApp, customSince: state.customSince,
         customHomeDisabled: state.customHomeDisabled,
         entries: this.entries(), inputs: this.inputEntries(), lastShardLaunch: this.lastShardLaunch, bootTimeline: this.timeline,
@@ -535,6 +537,8 @@ Dock.prototype.startScript = function () {
         ' --home-code ' + HOME_CODE + ' --kill-on-home ' + HOME_KILL.join(',') + (state.noMotion && !state.customApp ? ' --no-motion' : '') + ' --volume-edge ' + state.volumeEdge +
         // Optional full-screen background behind the dock, over the empty live-TV screen (Vetro mode only).
         (!state.customApp && state.background ? ' --background ' + q(state.background) : '') +
+        // Fork: the clock and weather on that background; the launcher reads the weather from the file the service writes.
+        (!state.customApp && state.background && state.clock ? ' --clock ' + q(weather.FILE) : '') +
         // The Control center (Down from the apps row) is opt-in: without a card the dock looks and acts as before.
         (!state.customApp && this.cardsArg(state) ? ' --cards ' + this.cardsArg(state) : ' --no-tasks');
     return [
@@ -1114,6 +1118,42 @@ Dock.prototype.pictureProbe = function () {
         return {ok: !!r && !r.timed_out, text: String(r && r.stdout || '').slice(0, 20000)};
     });
 };
+// ---- Reset picture by itself (fork addition, 2026-11-30) --------------------------------------------------------------------
+// The stripes come after a long run without a cold boot, so the reset can run by itself when the TV is switched on (a wake from
+// standby, seen as the root agent coming back) and has been up for at least pictureAutoHours (dock state; 0, the default, is off).
+// It waits PICTURE_AUTO_DELAY_MS for the picture to settle, runs only with the screen on (memory/pm/state), only after the agent
+// was away for at least PICTURE_AUTO_AWAY_MS (a standby, not a dropped connection while someone watches), and not within
+// pictureAutoHours of the last reset, by hand or by itself (this run of the service). Each decision is pictureAutoLast in /dock.
+var PICTURE_AUTO_DELAY_MS = 10000, PICTURE_AUTO_AWAY_MS = 60000, PICTURE_AUTO_MAX_H = 168;
+function cleanAutoHours(v) { return Number.isInteger(v) && v >= 0 && v <= PICTURE_AUTO_MAX_H ? v : 0; }
+Dock.prototype.pictureAutoAfterWake = function (awayMs) {
+    var self = this, hours;
+    try { hours = this.readState().pictureAutoHours; } catch (e) { hours = 0; }
+    if (!hours || this.pictureAutoBusy) return Promise.resolve(null);
+    this.pictureAutoBusy = true;
+    function decide(reason, extra) {
+        self.pictureAutoLast = Object.assign({at: self.now(), ran: false, reason: reason, uptimeH: Math.round(self.uptime() / 360) / 10, awayS: awayMs === null ? null : Math.round(awayMs / 1000)}, extra);
+        return self.pictureAutoLast;
+    }
+    var run = awayMs !== null && awayMs < PICTURE_AUTO_AWAY_MS ? Promise.resolve(decide('the root agent was away too briefly for a standby'))
+        : this.sleep(PICTURE_AUTO_DELAY_MS).then(function () {
+            if (self.uptime() < hours * 3600) return decide('up for less than ' + hours + ' h');
+            var last = self.pictureRefreshLast && self.pictureRefreshLast.at;
+            if (last && self.now() - last < hours * 3600000) return decide('reset less than ' + hours + ' h ago');
+            return self.execute(wrap(tvState.POWER_READ), 5000).then(function (r) {
+                var power = r && !r.timed_out ? tvState.decodePower(r.stdout) : null;
+                if (power !== 'on') return decide('the screen is not on (' + (power || 'not read') + ')');
+                return self.pictureRefresh().then(function (res) { return decide(res.ok ? 'ran' : 'ran, not finished', {ran: true, result: res}); });
+            });
+        });
+    return run.catch(function (e) { return decide('failed: ' + e.message); }).then(function (d) { self.pictureAutoBusy = false; return d; });
+};
+// Hours of uptime from which a wake runs the reset (1-168), or 0 for off. Takes effect at the next wake.
+Dock.prototype.setPictureAuto = function (hours) {
+    if (!Number.isInteger(hours) || hours < 0 || hours > PICTURE_AUTO_MAX_H) return Promise.reject(new Error('Invalid value: hours from 0 (off) to ' + PICTURE_AUTO_MAX_H));
+    try { this.patchState({pictureAutoHours: hours}); } catch (e) { return Promise.reject(e); }
+    return this.status();
+};
 // The "Reset picture" pill at the end of the launcher's row (after All apps and Samsung Home). A list option: the lists are written
 // again (and a running launcher started again) as for the source options.
 Dock.prototype.setPictureRefresh = function (on) {
@@ -1420,6 +1460,26 @@ Dock.prototype.setBackground = function (value) {
     if (!state.enabled) return this.status();
     return this.refreshOr(function () { self.patchState({background: state.background}); });
 };
+// Fork (2026-11-30): the clock, date and weather over the launcher background (the dock's --clock). It shows where the background
+// shows, so it needs one (background). The launcher is started again with the flag, as for the background.
+Dock.prototype.setClock = function (on) {
+    var self = this;
+    if (typeof on !== 'boolean') return Promise.reject(new Error('Invalid value'));
+    if (this.busy) return Promise.reject(new Error('Another launcher change is in progress'));
+    var state = this.readState();
+    if (state.clock === on) return this.status();
+    try { this.patchState({clock: on}); } catch (e) { return Promise.reject(e); }
+    if (!state.enabled) return this.status();
+    return this.refreshOr(function () { self.patchState({clock: state.clock}); });
+};
+// The place of the weather: {name, lat, lon} (the launcher plugin finds it by name), or null for none (the clock stays alone).
+// The launcher reads the file whenever it changes, so nothing is restarted.
+Dock.prototype.setWeather = function (place) {
+    var clean = place == null ? null : weather.cleanPlace(place);
+    if (place != null && !clean) return Promise.reject(new Error('Invalid place: {name, lat, lon}'));
+    try { this.patchState({weather: clean}); } catch (e) { return Promise.reject(e); }
+    return this.status();
+};
 // The same for the number pad that replaces Samsung's 123 pad.
 Dock.prototype.setNumberPad = function (on) { return this.setKeyOption('numberPad', on); };
 Dock.prototype.setKeyOption = function (name, on) {
@@ -1487,9 +1547,11 @@ function idleHomeScript(allowKill) {
     ].join('\n');
 }
 
-Dock.prototype.noteWake = function () {
+// awayMs: how long the root agent was gone (the launcher plugin measures it), null when unknown.
+Dock.prototype.noteWake = function (awayMs) {
     this.wakeHomePending = true;
     this.wakeSeenAt = this.now();
+    this.pictureAutoAfterWake(awayMs === undefined ? null : awayMs);   // resolves, never rejects
 };
 
 Dock.prototype.maintainIdleHome = function (state) {

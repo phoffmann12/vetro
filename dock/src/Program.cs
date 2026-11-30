@@ -54,6 +54,11 @@ namespace Launcher
         private static bool _bgOn, _bgShown, _bgShuffle;
         private static string _bgResDir, _bgFetchDir, _bgLastFile;
         private static readonly Random _bgRand = new Random();
+        // Fork: --clock <weather file> puts a big clock, the date and the weather on the background's canvas (InfoOverlay); it shows
+        // exactly when the background shows. Without the flag, or without a background, nothing changes.
+        private static InfoOverlay _info;
+        private static IntPtr _infoTimer;
+        private static readonly Efl.TaskCb InfoTickCb = OnInfoTick;
         private static IntPtr _clockTimer;
         private static readonly Efl.TaskCb ClockCb = OnClock;
 
@@ -568,7 +573,7 @@ namespace Launcher
         /// mapped here: <see cref="ShowBackground"/> maps it when the dock opens over the empty live-TV screen. Custom launcher mode draws
         /// none of ours, so it is skipped there.
         /// </summary>
-        private static void SetupBackground(string spec, int w, int h)
+        private static void SetupBackground(string spec, string clockFile, int w, int h)
         {
             if (string.IsNullOrEmpty(spec) || _homeLaunch != null) return;
             _bgWin = Efl.elm_win_add(IntPtr.Zero, "tvlauncher-bg", Efl.ElmWinNotification);
@@ -601,6 +606,7 @@ namespace Launcher
                 _bgShuffle = true;
                 _bgOn = true;
                 Log("background: shuffle (bundled " + ListImages(_bgResDir).Length + " + fetched " + ListImages(_bgFetchDir).Length + ")");
+                SetupInfo(evas, clockFile, w, h);
                 return;
             }
             int r, g, b;
@@ -632,6 +638,24 @@ namespace Launcher
                 Log("background: colour " + r + "," + g + "," + b);
             }
             _bgOn = true;
+            SetupInfo(evas, clockFile, w, h);
+        }
+
+        /// <summary>The clock and weather above the background's colour or image (created after it, so on top), and the timer that keeps them current.</summary>
+        private static void SetupInfo(IntPtr evas, string clockFile, int w, int h)
+        {
+            if (string.IsNullOrEmpty(clockFile) || _info != null) return;
+            _info = new InfoOverlay(evas, w, h, Path.Combine(AppContext.BaseDirectory, "res"), clockFile, Log);
+            _info.Build();
+            _infoTimer = Efl.ecore_timer_add(5.0, InfoTickCb, IntPtr.Zero);
+            Log("info: clock and weather from " + clockFile);
+        }
+
+        private static byte OnInfoTick(IntPtr data)
+        {
+            try { if (_bgShown && _info != null) _info.Refresh(DateTime.Now); }
+            catch (Exception ex) { Log("info tick: " + ex.Message); }
+            return 1;   // ECORE_CALLBACK_RENEW
         }
 
         /// <summary>
@@ -707,6 +731,7 @@ namespace Launcher
             if (want)
             {
                 if (_bgShuffle) PickBackground();         // a fresh image each time the fill comes up
+                if (_info != null) _info.Refresh(DateTime.Now);   // the right minute and weather before it is seen
                 Efl.evas_object_show(_bgWin);            // its layer keeps it below the already-raised dock window
             }
             else Efl.evas_object_hide(_bgWin);
@@ -3033,7 +3058,7 @@ namespace Launcher
                 // Only what this run can show is built: in custom launcher mode the dock is never drawn (no pages, no cards), and of the
                 // Control center only the cards --cards names. Every use of a card is behind HasCard or the list of cards.
                 if (_homeLaunch == null) BuildPages();
-                SetupBackground(Arg(args, "--background"), screenW, screenH);
+                SetupBackground(Arg(args, "--background"), Arg(args, "--clock"), screenW, screenH);
                 int cardsN = Math.Max(1, _cards.Length);
                 if (HasCard(CardKind.Tasks))
                 {

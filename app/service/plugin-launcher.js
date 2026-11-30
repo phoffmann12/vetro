@@ -22,6 +22,7 @@
 // ?slug=... read straight from the query string: the one parameter does not need a URL parser.
 var homeCleanup = require('./home-cleanup.js');
 var backgrounds = require('./dock-backgrounds.js');
+var weather = require('./dock-weather.js');
 
 var SLUG_QUERY_RE = /[?&]slug=([^&#]*)/;
 var PLUGIN_QUERY_RE = /[?&]plugin=([^&#]*)/, ROW_QUERY_RE = /[?&]row=([^&#]*)/;
@@ -63,13 +64,14 @@ function definition(dock, options) {
         description: 'The minimal launcher that replaces Samsung\'s Home while it is switched on.',
         permissions: ['exec'],     // it runs root commands through the agent; a label, as for every plugin
         create: function (ctx) {
-            var vetro = ctx.vetro, timer = null, agentWas = false, hadAgent = false, ticks = 0, streak = 0, seenChanges = dock.changes;
+            var vetro = ctx.vetro, timer = null, agentWas = false, hadAgent = false, ticks = 0, streak = 0, seenChanges = dock.changes, awaySince = null;
 
             function tick() {
                 var up = !!vetro.agentConnected(), edge = up && !agentWas;
+                if (!up && agentWas) awaySince = Date.now();   // standby stops sdbd and with it the agent; how long it stays away tells a wake
                 if (edge) {
-                    if (hadAgent && typeof dock.noteWake === 'function') dock.noteWake();
-                    hadAgent = true;
+                    if (hadAgent && typeof dock.noteWake === 'function') dock.noteWake(awaySince === null ? null : Date.now() - awaySince);
+                    hadAgent = true; awaySince = null;
                 }
                 agentWas = up;
                 if (edge || dock.changes !== seenChanges) { seenChanges = dock.changes; streak = 0; }
@@ -79,6 +81,8 @@ function definition(dock, options) {
                         function () { streak = 0; /* the next round tries again */ });
                     // Keep the shuffle background's image pool fresh; the fetch throttles itself and never throws.
                     try { backgrounds.tick(dock.readState().background === 'shuffle'); } catch (e) {}
+                    // The weather for the clock over the background (fork): fetched now and then while a place is set; never throws.
+                    try { var ws = dock.readState(); weather.tick(ws.clock ? ws.weather : null); } catch (e) {}
                 }
             }
 
@@ -94,6 +98,20 @@ function definition(dock, options) {
                 });
             }
 
+            // The weather's place: by name through Open-Meteo's geocoding, or given as {name, lat, lon}; null or "" for none. The
+            // forecast is fetched at once, so the answer says whether it worked (weatherLast).
+            function setWeather(p) {
+                var find = p.city === null || p.city === '' ? Promise.resolve(null)
+                    : typeof p.city === 'string' ? weather.geocode(p.city)
+                    : Promise.resolve({name: p.name, lat: p.lat, lon: p.lon});
+                return find.then(function (place) { return dock.setWeather(place); }).then(fetchWeatherNow);
+            }
+            // The forecast at once (or the file removed) after a change, then the status with weatherLast.
+            function fetchWeatherNow(status) {
+                var st = dock.readState();
+                return weather.tick(st.clock ? st.weather : null, Date.now(), true).then(function () { return dock.status(); }, function () { return status; });
+            }
+
             function action(p) {
                 if (p.action === 'enable') return dock.enable();
                 if (p.action === 'disable') return dock.disable();
@@ -106,6 +124,9 @@ function definition(dock, options) {
                 if (p.action === 'background') return dock.setBackground(p.value);
                 if (p.action === 'pictureRefresh') return dock.pictureRefresh();               // Reset picture now (Intelligent, then Filmmaker Mode)
                 if (p.action === 'pictureRefreshTile') return dock.setPictureRefresh(p.on);    // the Reset picture pill in the launcher row
+                if (p.action === 'clock') return dock.setClock(p.on).then(fetchWeatherNow);     // clock, date and weather over the background
+                if (p.action === 'weather') return setWeather(p);                               // {city: "Köln"} | {name, lat, lon} | {city: null}
+                if (p.action === 'pictureAuto') return dock.setPictureAuto(p.hours);          // Reset picture by itself at a wake after so many hours up, 0 off
                 if (p.action === 'pictureProbe') return dock.pictureProbe();                    // read-only: how this TV handles picture modes and Intelligent Mode
                 if (p.action === 'numberPad') return dock.setNumberPad(p.on);
                 if (p.action === 'cards') return dock.setCards(p.cards);

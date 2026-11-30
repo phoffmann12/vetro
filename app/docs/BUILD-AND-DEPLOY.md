@@ -72,6 +72,22 @@ If you would rather not press Install on the TV, install over SDB instead — bu
 2. `apps2samsung-cli install "$HOME/vetro.wgt" --tv <TV_IP> --partner --allow-root` (now over direct SDB, Partner‑signed, no prompt).
 3. On the TV: set **Host PC IP** back to `127.0.0.1` → restart the TV (so the root helper and the relay come back).
 
+## 3b. Updates without TV‑Store (the fork's update key)
+
+Once a TV runs a package built from this fork (installed once as above), later versions go on **without TV‑Store and without pressing anything on the TV**. Vetro's own self‑updater replaces its files as root, restarts, and puts the old files back by itself if the new version does not come up (`app/docs/UPDATING.md`). It takes only bundles signed with the key in `app/service/update-key.js`, which in this fork is the fork's own:
+
+```sh
+# build the launcher DLL first if dock/ changed (step 1); service and rooting files are taken from the tree as they are
+nix-shell -p nodejs --run 'node rooting/fork-update.cjs <TV_IP> --check'   # what would change, nothing sent
+nix-shell -p nodejs --run 'node rooting/fork-update.cjs <TV_IP>'           # send it and wait for the confirmation
+```
+
+- **The private key** is `~/.local/share/vetro-fork/update-private.pem` (or `VETRO_UPDATE_KEY`), made once with `node rooting/release.cjs keygen ~/.local/share/vetro-fork`. It is never committed. **Keep a backup of it**: without it, the next version must go through TV‑Store again with a new key pair.
+- **Version numbers:** each bundle gets the next fork build of the release in `app/package.json`: 0.7.2 → 0.7.201, 0.7.202 … 0.7.299; after a merge of upstream 0.7.3, 0.7.301. Only `build-info.js` carries it (`VETRO_VERSION`); the committed version stays the release. The updater takes only a newer version.
+- **Still through TV‑Store:** a change to `config.xml` (privileges, service flags; raise `shell` in `build-info.js`), or a TV that still has another update key (the script says so: *The TV refused the signature*).
+- **Pairing:** with dashboard pairing on, give a script key from the dashboard as `VETRO_API_KEY`.
+- **Upstream's updates** are refused by a TV with this build (other key). They come into the fork by merging upstream, then go out with this script.
+
 ## 4. Verify and configure
 
 ```sh

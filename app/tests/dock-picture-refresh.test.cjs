@@ -59,7 +59,7 @@ function tv(opts) {
     assert.ok(/^allapps\t/.test(lines[lines.length - 3]) && /^samsunghome\t/.test(lines[lines.length - 2]), 'after All apps and Samsung Home');
     console.log('PASS Reset picture pill: written after the two pills only when switched on');
 
-        // --- the whole reset against the fake TV -----------------------------------------------------------------
+    // --- the whole reset against the fake TV -----------------------------------------------------------------
     let f = tv(), r = await dock(f.execute).pictureRefresh();
     assert.deepEqual(f.calls(), ['seten 1', 'seten 0'], 'QN90A: Intelligent Mode on and off, as the owner does it in Settings');
     assert.equal(r.ok, true); assert.equal(r.way, 'aitech'); assert.equal(r.via, 'intelligent'); assert.equal(r.mid, 589824, 'the TV read Intelligent in between');
@@ -94,7 +94,60 @@ function tv(opts) {
     assert.equal(r.ok, true); assert.equal(r.via, 'intelligent');
     console.log('PASS Reset picture: Intelligent Mode switch on the QN90A, picture-mode and Dynamic fallback, always ends on Filmmaker');
 
-// --- the service side ------------------------------------------------------------------------------------
+    // --- Reset picture by itself at a wake (fork addition 2026-11-30) -----------------------------------------------
+    {
+        // A dock whose TV has been up `hours` and answers the power read with `pm` (memory/pm/state: 1 on, 4 standby).
+        const autoDock = (opts) => {
+            const o = Object.assign({hours: 30, pm: 1}, opts), t = tv();
+            const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vetro-picture-'));
+            let clock = 1000000;
+            const execute = async cmd => /memory\/pm\/state/.test(decode(cmd)) ? {exit_code: 0, stdout: '[memory] memory/pm/state = Int32: ' + o.pm + '\n'} : t.execute(cmd);
+            const d = new Dock({execute, dir: tmp, stateFile: path.join(tmp, 'state.json'), appsFile: path.join(tmp, 'apps.tsv'),
+                sleep: async () => {}, now: () => clock, uptime: () => o.hours * 3600});
+            return {d, t, o, tick: ms => { clock += ms; }};
+        };
+        let a = autoDock(), last = await a.d.pictureAutoAfterWake(600000);
+        assert.equal(last, null, 'off by default: nothing runs'); assert.deepEqual(a.t.calls(), []);
+        assert.equal((await a.d.status()).pictureAutoHours, 0);
+
+        a = autoDock(); await a.d.setPictureAuto(24);
+        last = await a.d.pictureAutoAfterWake(600000);
+        assert.equal(last.ran, true); assert.equal(last.reason, 'ran'); assert.equal(last.result.ok, true); assert.equal(last.result.way, 'aitech');
+        assert.deepEqual(a.t.calls(), ['seten 1', 'seten 0'], 'up 30 h, back from a 10 min standby: the reset runs');
+        assert.equal(a.t.mode(), 655360); assert.equal(last.uptimeH, 30); assert.equal(last.awayS, 600);
+        a.tick(3600000); last = await a.d.pictureAutoAfterWake(600000);
+        assert.equal(last.ran, false); assert.match(last.reason, /reset less than 24 h ago/); assert.equal(a.t.calls().length, 2, 'not again an hour later');
+        a.tick(24 * 3600000); last = await a.d.pictureAutoAfterWake(600000);
+        assert.equal(last.ran, true, 'a day later it runs again');
+        const st = await a.d.status();
+        assert.equal(st.pictureAutoHours, 24); assert.equal(st.pictureAutoLast.ran, true, 'the decision is in /dock');
+
+        a = autoDock({hours: 5}); await a.d.setPictureAuto(24);
+        last = await a.d.pictureAutoAfterWake(600000);
+        assert.equal(last.ran, false); assert.match(last.reason, /up for less than 24 h/); assert.deepEqual(a.t.calls(), []);
+
+        a = autoDock(); await a.d.setPictureAuto(24);
+        last = await a.d.pictureAutoAfterWake(20000);
+        assert.equal(last.ran, false); assert.match(last.reason, /too briefly/, 'a dropped connection while watching is not a wake'); assert.deepEqual(a.t.calls(), []);
+
+        a = autoDock({pm: 4}); await a.d.setPictureAuto(24);
+        last = await a.d.pictureAutoAfterWake(600000);
+        assert.equal(last.ran, false); assert.match(last.reason, /screen is not on \(standby\)/); assert.deepEqual(a.t.calls(), []);
+
+        a = autoDock(); await a.d.setPictureAuto(24);
+        last = await a.d.pictureAutoAfterWake(null);
+        assert.equal(last.ran, true, 'how long it was away is unknown: the other checks decide');
+
+        a = autoDock(); await a.d.setPictureAuto(24); a.d.noteWake(600000);
+        for (let i = 0; i < 50 && !(a.d.pictureAutoLast && a.d.pictureAutoLast.ran); i++) await new Promise(r => setTimeout(r, 20));
+        assert.equal(a.d.pictureAutoLast && a.d.pictureAutoLast.ran, true, 'noteWake starts it');
+
+        for (const bad of ['24', -1, 169, 1.5, null]) await assert.rejects(autoDock().d.setPictureAuto(bad), /Invalid value/);
+        assert.equal((await autoDock().d.setPictureAuto(168)).pictureAutoHours, 168);
+        console.log('PASS Reset picture by itself: off by default, at a wake after N hours up with the screen on, not after a short drop, not twice within N hours');
+    }
+
+    // --- the service side ------------------------------------------------------------------------------------
     {
         let release, calls = 0;
         const dd = dock(() => { calls++; return new Promise(res => { release = res; }); });

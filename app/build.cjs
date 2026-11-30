@@ -43,6 +43,13 @@ function collectFiles() {
         fs.readdirSync(path.join(__dirname,'service')).filter(name => name.endsWith('.js')).sort().map(name => 'service/' + name));
     const metadata = Object.assign({}, require('./service/build-info.js'));
     if (port !== DEFAULT_PORT) metadata.port = port;
+    // Fork: rooting/fork-update.cjs gives each self-update bundle its own build number (0.7.2 -> 0.7.201, 0.7.202, ...), since the
+    // TV takes only a newer version. Only build-info.js carries it; config.xml keeps the release version (an update never swaps it).
+    const forkVersion = process.env.VETRO_VERSION;
+    if (forkVersion !== undefined && forkVersion !== '') {
+        if (!/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(forkVersion)) throw new Error('VETRO_VERSION must look like 0.7.201: ' + forkVersion);
+        metadata.version = forkVersion;
+    }
     let revision = process.env.VETRO_SOURCE_REVISION;
     if (!revision) {
         try { revision = require('child_process').execFileSync('git', ['rev-parse', 'HEAD'], {cwd: __dirname, stdio: ['ignore','pipe','ignore']}).toString().trim(); } catch (_) {}

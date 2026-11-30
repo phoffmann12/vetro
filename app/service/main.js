@@ -1595,9 +1595,11 @@ bridge.setTopics(remapStore.rules.filter(function(r){return r.enabled&&r.trigger
 // bridge.start() is called by startBridge(), once this copy of the service is the one that answers (see the listen handler).
 // Self-update (docs/UPDATING.md): a bundle signed with the Vetro release key replaces the package files in place.
 // Nothing is checked or downloaded here; the dashboard fetches the bundle in the browser and sends it to /update/apply.
+// This fork signs with its own key (update-key.js) and deploys with rooting/fork-update.cjs, which sends the bundle to /update/apply
+// itself; the dashboard looks in the fork's own updates branch, not upstream's, whose bundles this build refuses.
 var updater = new Updater({publicKey: require('./update-key.js'), installDir: path.resolve(__dirname, '..'),
     workDir: process.env.VETRO_UPDATE_DIR || '/opt/usr/home/owner/share/vetro-update', buildInfo: buildInfo, execute: agentExecute, dockStopCommand: dock.stopLines() + '\n' + tuner.stopLines(),
-    source: process.env.VETRO_UPDATE_SOURCE || 'https://raw.githubusercontent.com/andrearicci93/vetro/updates/'});
+    source: process.env.VETRO_UPDATE_SOURCE || 'https://raw.githubusercontent.com/phoffmann12/vetro/updates/'});
 // Once the root agent has connected, a freshly updated version restarts the launcher if the update changed its files,
 // then tells the watchdog it is up (otherwise the old version comes back). The dock is a separate process: a service
 // restart alone leaves it running the old binary.

@@ -13,6 +13,9 @@ const dockRes = names.filter(name => name.startsWith('native/dock/res/'));
 assert.ok(dockRes.includes('native/dock/res/inputs.tsv'));
 assert.ok(dockRes.every(name => /\.(png|tsv)$/.test(name) || /^native\/dock\/res\/backgrounds\/[^/]+\.jpe?g$/.test(name)), 'only images and the inputs list are packaged from dock/res (photos only as the launcher background\x27s offline set)');
 ['bg-fjord', 'bg-highland', 'bg-waterfall', 'icons/picture'].forEach(base => assert.ok(dockRes.some(n => n.startsWith('native/dock/res/' + (base.startsWith('icons') ? base + '.png' : 'backgrounds/' + base))), 'packaged: ' + base));
+// The clock and weather over the background (fork): ten weather pictures and the shade behind the text.
+['sun', 'moon', 'partly', 'partly_night', 'cloud', 'fog', 'drizzle', 'rain', 'snow', 'thunder'].map(n => 'weather/' + n).concat(['info_shade']).forEach(
+    base => assert.ok(dockRes.includes('native/dock/res/' + base + '.png'), 'packaged: ' + base));
 // The tuner ships its own glass pictures and the two files of the build, never Samsung's TV client DLL.
 const tunerRes = names.filter(name => name.startsWith('native/tuner/res/'));
 ['veil_corner', 'progress', 'bar', 'hatch'].forEach(base => assert.ok(tunerRes.includes('native/tuner/res/' + base + '.png'), 'tuner image packaged: ' + base));
@@ -28,7 +31,7 @@ assert.ok(!names.some(name => /Tizen\.TV\.Broadcast\.TVService/i.test(name)), "S
 assert.deepEqual(names.filter(name => !name.startsWith('native/dock/res/') && !name.startsWith('native/tuner/res/')).sort(), [
     'LICENSE', 'THIRD_PARTY_NOTICES.md', 'notices/LICENSE-phosphor.txt',
     'config.xml', 'icon.png', 'index.html', 'native/TvState.dll', 'native/TvState.runtimeconfig.json', 'service/tv-state.js', 'service/volume-keys.js', 'service/key-routing.js', 'service/input-sources.js',
-    'native/dock/tvlauncher-dotnet.dll', 'native/dock/tvlauncher-dotnet.runtimeconfig.json', 'service/dock.js', 'service/dock-catalog.js', 'service/dock-backgrounds.js',
+    'native/dock/tvlauncher-dotnet.dll', 'native/dock/tvlauncher-dotnet.runtimeconfig.json', 'service/dock.js', 'service/dock-catalog.js', 'service/dock-backgrounds.js', 'service/dock-weather.js',
     'native/tuner/vetro-tuner.dll', 'native/tuner/vetro-tuner.runtimeconfig.json', 'service/tuner.js', 'service/plugin-tuner.js', 'service/tuner-page.js', 'service/vetro-ui.js', 'service/osd-page.js',
     'service/auth.js', 'service/build-info.js', 'service/blocklist.js', 'service/exec-error.js', 'service/factory-apps.js', 'service/device-info.js', 'service/component-facts.js', 'service/about-photo.js','service/app-catalog.js', 'service/app-facts.js', 'service/app-groups.js','service/app-registry.js', 'service/atomic-file.js', 'service/dashboard.js', 'service/physical-input.js', 'service/presence.js', 'service/apps.js', 'service/component-actions.js','service/control.js',     'service/debloat.js', 'service/diagnostic-report.js', 'service/hbbtv.js','service/home-order.js','service/home-cleanup.js','service/local-dns.js','service/menu-settings.js','service/main.js',
     'service/mqtt-bridge.js', 'service/mqtt.js', 'service/compat.js', 'service/package-info.js', 'service/performance-mode.js',

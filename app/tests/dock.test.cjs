@@ -656,10 +656,10 @@ function fixture(options) {
 
         // plugin-launcher forwards standby wake edges to noteWake() only after initial connect, and accepts closeIdleHome actions.
         const plMod = require('../service/plugin-launcher.js');
-        let agentUp = true, tickFn = null, notes = 0;
+        let agentUp = true, tickFn = null, notes = 0, away = 'unset';
         const stubDock = {
             changes: 0, installed: () => true, readState: () => ({enabled: true}),
-            noteWake() { notes++; },
+            noteWake(ms) { notes++; away = ms; },
             supervise: async () => 'running',
             setCloseIdleHome: async on => ({closeIdleHome: on})
         };
@@ -676,6 +676,7 @@ function fixture(options) {
         agentUp = false; tickFn();
         agentUp = true; tickFn();
         assert.equal(notes, 1, 'reconnect after disconnect fires noteWake');
+        assert.ok(Number.isInteger(away) && away >= 0, 'with how long the agent was away (the auto picture reset tells a standby by it)');
         const plRes = {code: 0, body: null};
         pl.route({method: 'POST', url: '/plugins/launcher/api/action', body: {action: 'closeIdleHome', on: false}}, plRes, 'action');
         await new Promise(r => setImmediate(r));

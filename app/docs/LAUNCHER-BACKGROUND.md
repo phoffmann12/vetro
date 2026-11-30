@@ -42,7 +42,22 @@ While the shuffle background is on, the launcher's supervision calls the fetcher
 
 A failed fetch (no network, picsum down) leaves the pool as it was; the bundled images alone are then used.
 
-> **Note.** `shuffle` makes an outbound call to `picsum.photos` while it is on — the one place Vetro reaches a third‑party server by itself. It happens only while the shuffle background is switched on. Use a colour or a single image instead if you would rather Vetro make no such call.
+> **Note.** `shuffle` makes an outbound call to `picsum.photos` while it is on. It happens only while the shuffle background is switched on. Use a colour or a single image instead if you would rather Vetro make no such call. (The weather below is the other third‑party call, to Open‑Meteo, only while a place is set.)
+
+## Clock and weather on the background (fork addition, 2026-11-30)
+
+A big clock with the date at the top left, and the weather at the top right: the temperature with a picture, the place and the sky in words, today's highest and lowest, and the next three days. It is drawn on the background's own window, above the image, so it shows exactly when the background shows (over the empty live‑TV screen) and never over an app. A soft dark band at the top keeps the white text readable on any photo. The texts are German.
+
+```sh
+curl -X POST http://<TV_IP>:8099/dock -H 'Content-Type: application/json' -d '{"action":"clock","on":true}'
+curl -X POST http://<TV_IP>:8099/dock -H 'Content-Type: application/json' -d '{"action":"weather","city":"Köln"}'
+```
+
+- **`clock`** (`on`: true / false, off by default) adds the dock's `--clock <weather file>` start argument; the launcher is restarted to apply it. It needs a background (any mode): without one there is nothing to draw it on.
+- **`weather`** sets the place: `{"city":"Köln"}` is looked up once with Open‑Meteo's geocoding (the best match is kept as `{name, lat, lon}` in the launcher's state), `{"name":"…","lat":…,"lon":…}` sets it directly, `{"city":null}` removes it (the clock then stands alone). The answer is the launcher status with `weather` and `weatherLast` (`{at, ok, error?, place}`, the last fetch).
+- **The forecast** (`app/service/dock-weather.js`) comes from `https://api.open-meteo.com/v1/forecast` (no account, no key) with the place's coordinates, at most every **30 minutes** while the clock is on and a place is set, again after **5 minutes** when a fetch failed. It is written atomically to `/home/owner/share/vetro/weather.tsv` (`at`, `place`, `now`, up to four `day` lines, tab separated). A failed fetch keeps the last file; the launcher hides a forecast older than **3 hours**, so a TV without network shows the clock alone and never an old forecast.
+- **The launcher** (`dock/src/Ui/InfoOverlay.cs`, words and file in `dock/src/Core/WeatherInfo.cs`) brings the clock to the minute and re‑reads the file when it changes, on each show and every 5 s while shown. Clock and date use the TV's own time zone (the same clock as the dock's small one). The weather pictures are drawn by `dock/tools/weather_icons.py` into `dock/res/weather/` (sun, moon, partly cloudy by day and night, cloud, fog, drizzle, rain, snow, thunder) with `dock/res/info_shade.png`, the band behind the text.
+
 
 ## Files
 
@@ -50,7 +65,8 @@ A failed fetch (no network, picsum down) leaves the pool as it was; the bundled 
 - `dock/res/backgrounds/` — the bundled fallback images (packaged under `native/dock/res/backgrounds/`; `app/build.cjs` ships `.jpg` from `dock/res` as well as `.png`/`.tsv`).
 - `app/service/dock-backgrounds.js` — the picsum fetcher and the pool cap.
 - `app/service/dock.js` — the `background` setting (read, status, `--background` argument, `setBackground`).
-- `app/service/plugin-launcher.js` — the `background` dashboard action and the fetch on the supervision tick.
+- `app/service/plugin-launcher.js` — the `background` dashboard action and the fetch on the supervision tick; the `clock` and `weather` actions and the weather fetch (fork).
+- `app/service/dock-weather.js`, `dock/src/Ui/InfoOverlay.cs`, `dock/src/Core/WeatherInfo.cs`, `dock/tools/weather_icons.py`, `dock/res/weather/` — the clock and weather (fork).
 
 ## Not tried on every TV
 

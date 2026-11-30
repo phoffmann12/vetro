@@ -32,7 +32,10 @@ Additions on top of upstream Vetro 0.7.2, developed and used on a QN90A (2021, T
 - **Launcher at power-on, also on 2021 TVs.** After a cold boot the launcher comes up by itself over Live TV on the tuner, and takes Samsung's Home off the screen when it came up first.
 - **Faster cold boot.** Refused SDB handshakes are retried every 2 s before the first connect (as after a wake), the launcher is shown right after it starts, and the root agent's key pair is made in the background.
 - **Reset picture.** An optional pill in the launcher row switches to Intelligent (the Intelligent Mode switch on 2021 TVs, the picture mode on newer ones, Dynamic where neither works) and back to Filmmaker Mode, against the stripes a QN90A shows after a long run without a cold boot. Always ends on Filmmaker Mode. From three pills on, the pills stand in two columns.
-- **Building and deploying this fork** from source (NixOS toolchain, Partner signing, install through TV‑Store): [guide](app/docs/BUILD-AND-DEPLOY.md).
+- **Reset picture by itself.** Optionally the reset runs when the TV is switched on after a long run without a cold boot (24 h, for example), so the stripes never show.
+- **Clock and weather on the launcher background.** A big clock, the date and the weather with three days ahead (Open‑Meteo, no account), only over the background. [Guide](app/docs/LAUNCHER-BACKGROUND.md#clock-and-weather-on-the-background-fork-addition-2026-11-30)
+- **Updates without TV‑Store.** The fork signs its own self‑update bundles: `node rooting/fork-update.cjs <TV_IP>` puts the tree on the TV, no Install to press, with Vetro's automatic rollback. Upstream's bundles are refused by a TV with this build.
+- **Building and deploying this fork** from source (NixOS toolchain, Partner signing, install through TV‑Store, then updates with the fork's key): [guide](app/docs/BUILD-AND-DEPLOY.md).
 
 ## What's new in 0.7.2
 

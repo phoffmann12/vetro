@@ -90,6 +90,37 @@ namespace Launcher.Tests
                 T.True(PictureRefresh.Command(80).Contains(":8099/"), "an unusable port falls back to 8099");
             });
 
+            T.Run("clock and weather: the service's file is read, stale or broken weather is not shown, German words", () =>
+            {
+                string file = "# comment\nat\t1796052000\nplace\tKöln\nnow\t7\t3\t1\nday\t2026-11-30\t3\t8\t3\nday\t2026-12-01\t61\t7\t3\n" +
+                              "day\t2026-12-02\t0\t6\t-1\nday\t2026-12-03\t71\t2\t-3\nlater\tsomething new\n";
+                var w = WeatherInfo.Parse(file);
+                T.True(w != null, "parsed");
+                T.Eq(w.Place, "Köln", "place");
+                T.Eq(w.Temp, 7, "temperature"); T.Eq(w.Code, 3, "code"); T.True(w.Day, "by day");
+                T.Eq(w.Days.Count, 4, "four days, an unknown line skipped");
+                var at = DateTimeOffset.FromUnixTimeSeconds(1796052000).UtcDateTime;
+                T.True(w.Fresh(at.AddMinutes(20)), "fresh after 20 min");
+                T.True(!w.Fresh(at.AddHours(4)), "not after 4 h: a TV without network shows the clock alone");
+                T.True(!w.Fresh(at.AddHours(-2)), "not from the future");
+                var today = new DateTime(2026, 11, 30, 18, 5, 0);
+                T.Eq(w.Today(today).Max, 8, "today's range");
+                var next = w.Next(today, 3);
+                T.Eq(next.Count, 3, "three days after today"); T.Eq(next[0].Code, 61, "starting tomorrow"); T.Eq(next[2].Min, -3, "below zero");
+                T.True(WeatherInfo.Parse("at\t1\nplace\tx\n") == null, "no current weather: nothing");
+                T.True(WeatherInfo.Parse("now\tx\t3\t1\n") == null, "a broken number: nothing");
+                T.True(WeatherInfo.Parse("") == null && WeatherInfo.Parse(null) == null, "empty");
+                T.Eq(InfoText.Clock(today), "18:05", "24 h clock");
+                T.Eq(InfoText.Date(today), "Montag, 30. November", "German date");
+                T.Eq(InfoText.ShortDay(new DateTime(2026, 12, 1)), "Di", "short day");
+                T.Eq(InfoText.Temp(-3), "−3°", "a real minus sign"); T.Eq(InfoText.Range(8, 3), "8° / 3°", "range");
+                T.Eq(InfoText.Condition(0, true), "Sonnig", "clear by day"); T.Eq(InfoText.Condition(0, false), "Klar", "clear at night");
+                T.Eq(InfoText.Condition(63, true), "Regen", "rain"); T.Eq(InfoText.Condition(42, true), "", "unknown code: no words");
+                T.Eq(InfoText.Icon(0, false), "moon", "night"); T.Eq(InfoText.Icon(2, true), "partly", "partly cloudy");
+                T.Eq(InfoText.Icon(81, true), "rain", "showers"); T.Eq(InfoText.Icon(86, true), "snow", "snow showers");
+                T.Eq(InfoText.Icon(99, true), "thunder", "hail"); T.Eq(InfoText.Icon(42, true), "cloud", "unknown: a cloud");
+            });
+
             T.Run("pills: two stack in one column as before, a third starts a centred second column", () =>
             {
                 var two = new DockLayout(9, 1920, 1080, 0, false, 7);      // 7 apps, All apps, Samsung Home
